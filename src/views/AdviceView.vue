@@ -37,10 +37,10 @@
             </thead>
             <tbody>
               <tr v-if="isLoading">
-                <td colspan="4" class="empty-cell">正在從碳帳本彙整高碳排品項...</td>
+                <td colspan="4" class="empty-cell">正在彙整碳帳本明細...</td>
               </tr>
               <tr v-else-if="adviceRows.length === 0">
-                <td colspan="4" class="empty-cell">碳帳本目前尚無可產生替代建議的高碳排品項</td>
+                <td colspan="4" class="empty-cell">目前碳帳本尚無明細資料</td>
               </tr>
               <tr v-else v-for="row in adviceRows" :key="row.id">
                 <td class="col-item">{{ row.high_carbon_item }}</td>
@@ -71,10 +71,6 @@ const cleanItemQueryText = (text = '') => {
     .replace(/\u3000/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-}
-
-const normalizeDateDash = (str) => {
-  return String(str || '').trim().replaceAll('/', '-').slice(0, 10)
 }
 
 const isDiscountOrInvalidItem = (item) => {
@@ -124,84 +120,86 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
       const totalKg = Number(data.total_kg_co2e ?? data.kg_co2e ?? 0)
       return {
         standard_name: data.factor_name || data.standard_name || normalizedName,
-        carbon_kg: Number(totalKg.toFixed(4))
+        carbon_kg: Number(totalKg.toFixed(2))
       }
     }
   } catch (err) {
-    console.warn('對齊碳帳本品項碳排失敗：', err)
+    console.warn('對齊碳帳本明細失敗：', err)
   }
   return {
     standard_name: normalizedName,
-    carbon_kg: Number((cleanQty * 0.75).toFixed(4))
+    carbon_kg: 0
   }
 }
 
-const buildAlternativeFromLedgerRow = (row) => {
-  const s = `${row.raw_name} ${row.standard_name}`
-  const currentKg = Number(row.carbon_kg || 0)
-  const qty = Math.max(1, Number(row.display_qty || 1))
-
-  if (/牛|牛排|牛肉/.test(s)) {
-    return {
-      suggested_alternative: '雞肉便當',
-      reduction_ratio: 0.65,
-      unit_savings_ntd: 15,
-      qty
-    }
-  }
-  if (/豬|豬肉|控肉|排骨/.test(s)) {
-    return {
-      suggested_alternative: '板豆腐／豆干',
-      reduction_ratio: 0.55,
-      unit_savings_ntd: 20,
-      qty
-    }
-  }
-  if (/瓶裝|寶特瓶|紅茶|綠茶|奶茶|飲料|飲品/.test(s)) {
-    return {
-      suggested_alternative: '自備環保杯',
-      reduction_ratio: 0.75,
-      unit_savings_ntd: 30,
-      qty
-    }
-  }
-  if (/咖啡|拿鐵/.test(s)) {
-    return {
-      suggested_alternative: '自備杯美式咖啡',
-      reduction_ratio: 0.5,
-      unit_savings_ntd: 20,
-      qty
-    }
-  }
-  if (/泡麵|杯麵|麵/.test(s)) {
-    return {
-      suggested_alternative: '自煮原型食物／全穀麵',
-      reduction_ratio: 0.45,
-      unit_savings_ntd: 15,
-      qty
-    }
-  }
-  if (currentKg >= 0.5) {
-    return {
-      suggested_alternative: '低碳排／可重複使用替代品',
-      reduction_ratio: 0.5,
-      unit_savings_ntd: 20,
-      qty
-    }
-  }
-  return null
+/**
+ * 減碳差額公式：預估減碳量 = 原品項碳排量 - 替代品碳排量（>= 0）
+ * 省錢差額公式：預估省下金額 = 原品項金額 - 替代品金額（>= 0）
+ */
+const calculateReductionKg = (originalCarbonKg, altCarbonKg) => {
+  const diff = Number(originalCarbonKg || 0) - Number(altCarbonKg || 0)
+  return Number(Math.max(0, diff).toFixed(2))
 }
 
-const loadAdviceFromLedger = async () => {
+const calculateSavingsNtd = (originalAmount, altAmount) => {
+  const diff = Number(originalAmount || 0) - Number(altAmount || 0)
+  return Math.max(0, Math.round(diff))
+}
+
+const mapLedgerDetailToAdvice = (item) => {
+  const text = `${item.raw_name} ${item.standard_name}`
+  const originalKg = Number(item.carbon_kg || 0)
+  const qty = Math.max(1, Number(item.qty || 1))
+  const originalAmount = Number(item.amount || 0)
+
+  if (/豬|豬肉/.test(text)) {
+    const altCarbonKg = originalKg * 0.45
+    const altAmount = originalAmount > 0 ? originalAmount * 0.75 : qty * 20
+    const baseAmt = originalAmount > 0 ? originalAmount : qty * 40
+    return {
+      suggested_alternative: '板豆腐 / 豆干',
+      estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
+      estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
+    }
+  }
+
+  if (/紅茶|綠茶|奶茶|茶|飲料|飲品/.test(text)) {
+    const altCarbonKg = originalKg * 0.35
+    const altAmount = originalAmount > 0 ? originalAmount * 0.75 : qty * 20
+    const baseAmt = originalAmount > 0 ? originalAmount : qty * 30
+    return {
+      suggested_alternative: '自備環保杯（無包裝茶飲／白開水）',
+      estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
+      estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
+    }
+  }
+
+  if (/杯麵|泡麵|速食麵|麵/.test(text)) {
+    const altCarbonKg = originalKg * 0.60
+    const altAmount = originalAmount > 0 ? originalAmount * 0.80 : qty * 20
+    const baseAmt = originalAmount > 0 ? originalAmount : qty * 30
+    return {
+      suggested_alternative: '自煮原型麵食／非油炸麵',
+      estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
+      estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
+    }
+  }
+
+  const altCarbonKg = originalKg * 0.60
+  const altAmount = originalAmount > 0 ? originalAmount * 0.80 : qty * 15
+  const baseAmt = originalAmount > 0 ? originalAmount : qty * 25
+  return {
+    suggested_alternative: '低碳排替代選項',
+    estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
+    estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
+  }
+}
+
+const loadAdviceFromLedgerDetails = async () => {
   isLoading.value = true
   const phone = (localStorage.getItem('user_phone') || '').trim()
-  const now = new Date()
-  const weekStart = new Date(now)
-  weekStart.setDate(now.getDate() - 6)
-  const weekStartStr = `${weekStart.getFullYear()}-${String(weekStart.getMonth() + 1).padStart(2, '0')}-${String(weekStart.getDate()).padStart(2, '0')}`
-
-  const ledgerRows = []
-  const alignmentTasks = []
+  const detailRows = []
+  const tasks = []
 
   let invoices = []
   if (phone) {
@@ -214,31 +212,30 @@ const loadAdviceFromLedger = async () => {
         }
       }
     } catch (err) {
-      console.warn('讀取碳帳本發票失敗：', err)
+      console.warn('讀取發票明細失敗：', err)
     }
   }
 
   invoices.forEach((inv, invIdx) => {
-    const dateDash = normalizeDateDash(inv.purchase_date)
     const items = Array.isArray(inv.items) ? inv.items : []
     items.forEach((it, itemIdx) => {
       if (isDiscountOrInvalidItem(it)) return
       const qty = Math.max(1, Number(it.quantity || 1))
+      const amt = Number(it.amount || 0)
       const cleanedName = cleanItemQueryText(it.item_name)
-      alignmentTasks.push(
+      tasks.push(
         requestItemAlignment({
           itemName: cleanedName,
           quantity: qty,
           fallbackCategoryKey: 'living'
         }).then((aligned) => {
-          ledgerRows.push({
-            uid: `inv-${inv.id || invIdx}-${itemIdx}`,
-            date: dateDash,
+          detailRows.push({
+            id: `inv-${inv.id || invIdx}-${itemIdx}`,
             raw_name: cleanedName,
-            display_label: qty > 1 ? `${cleanedName} ×${qty}` : cleanedName,
-            display_qty: qty,
             standard_name: aligned.standard_name,
-            carbon_kg: aligned.carbon_kg
+            carbon_kg: aligned.carbon_kg,
+            qty,
+            amount: amt
           })
         })
       )
@@ -250,7 +247,6 @@ const loadAdviceFromLedger = async () => {
     const meals = rawMeals ? JSON.parse(rawMeals) : []
     if (Array.isArray(meals)) {
       meals.forEach((meal, mIdx) => {
-        const dateDash = normalizeDateDash(meal.created_date)
         const ings = Array.isArray(meal.ingredients) ? meal.ingredients : []
         ings.forEach((ing, iIdx) => {
           const portion = Number(ing.portion_amount || 0)
@@ -258,20 +254,19 @@ const loadAdviceFromLedger = async () => {
           if (!cleanedIngName || portion <= 0) return
           const unitLabel = ing.unit || 'g'
           const { queryName, queryQty } = buildIngredientQuery(cleanedIngName, portion, unitLabel)
-          alignmentTasks.push(
+          tasks.push(
             requestItemAlignment({
               itemName: queryName,
               quantity: queryQty,
               fallbackCategoryKey: 'food'
             }).then((aligned) => {
-              ledgerRows.push({
-                uid: `meal-${meal.record_id || mIdx}-${iIdx}`,
-                date: dateDash,
-                raw_name: cleanedIngName,
-                display_label: `${cleanedIngName} (${portion}${unitLabel})`,
-                display_qty: 1,
+              detailRows.push({
+                id: `meal-${meal.record_id || mIdx}-${iIdx}`,
+                raw_name: `${cleanedIngName} (${portion} ${unitLabel})`,
                 standard_name: aligned.standard_name,
-                carbon_kg: aligned.carbon_kg
+                carbon_kg: aligned.carbon_kg,
+                qty: 1,
+                amount: Number(ing.amount || 0)
               })
             })
           )
@@ -279,47 +274,23 @@ const loadAdviceFromLedger = async () => {
       })
     }
   } catch (err) {
-    console.warn('讀取碳帳本餐點失敗：', err)
+    console.warn('讀取餐點明細失敗：', err)
   }
 
-  await Promise.all(alignmentTasks)
+  await Promise.all(tasks)
 
-  // 優先取本週碳帳本明細；若本週無明細則取全部碳帳本明細
-  const weeklyRows = ledgerRows.filter((r) => !r.date || r.date >= weekStartStr)
-  const sourceRows = weeklyRows.length > 0 ? weeklyRows : ledgerRows
-
-  const mapped = sourceRows
-    .map((row) => {
-      const alt = buildAlternativeFromLedgerRow(row)
-      if (!alt) return null
-      const reductionKg = Number((Number(row.carbon_kg || 0) * alt.reduction_ratio).toFixed(2))
-      const savingsNtd = Math.round(alt.unit_savings_ntd * alt.qty)
+  adviceRows.value = [...detailRows]
+    .sort((a, b) => Number(b.carbon_kg || 0) - Number(a.carbon_kg || 0))
+    .map((item) => {
+      const adv = mapLedgerDetailToAdvice(item)
       return {
-        id: row.uid,
-        high_carbon_item: row.display_label,
-        suggested_alternative: alt.suggested_alternative,
-        estimated_reduction_kg: reductionKg,
-        estimated_savings_ntd: savingsNtd
+        id: item.id,
+        high_carbon_item: item.raw_name,
+        suggested_alternative: adv.suggested_alternative,
+        estimated_reduction_kg: adv.estimated_reduction_kg,
+        estimated_savings_ntd: adv.estimated_savings_ntd
       }
     })
-    .filter(Boolean)
-
-  // 若碳帳本明細尚未有高碳排品項，仍列出碳帳本內碳排最高的品項供參考
-  if (mapped.length === 0 && sourceRows.length > 0) {
-    const topRow = [...sourceRows].sort((a, b) => b.carbon_kg - a.carbon_kg)[0]
-    const reductionKg = Number((Number(topRow.carbon_kg || 0) * 0.4).toFixed(2))
-    adviceRows.value = [
-      {
-        id: topRow.uid,
-        high_carbon_item: topRow.display_label,
-        suggested_alternative: '低碳排替代選項',
-        estimated_reduction_kg: reductionKg,
-        estimated_savings_ntd: 15
-      }
-    ]
-  } else {
-    adviceRows.value = mapped
-  }
 
   isLoading.value = false
 }
@@ -333,7 +304,7 @@ const totalSavingsNtd = computed(() => {
 })
 
 onMounted(() => {
-  loadAdviceFromLedger()
+  loadAdviceFromLedgerDetails()
 })
 </script>
 
