@@ -37,10 +37,10 @@
             </thead>
             <tbody>
               <tr v-if="isLoading">
-                <td colspan="4" class="empty-cell">正在彙整碳帳本明細...</td>
+                <td colspan="4" class="empty-cell">正在彙整碳排明細...</td>
               </tr>
               <tr v-else-if="adviceRows.length === 0">
-                <td colspan="4" class="empty-cell">目前碳帳本尚無明細資料</td>
+                <td colspan="4" class="empty-cell">目前尚無碳排明細資料</td>
               </tr>
               <tr v-else v-for="row in adviceRows" :key="row.id">
                 <td class="col-item">{{ row.high_carbon_item }}</td>
@@ -65,6 +65,34 @@ const API_BASE_URL = (
 
 const isLoading = ref(false)
 const adviceRows = ref([])
+
+// 對齊碳排明細 3 筆資料的預設基準（當後端／本機尚未有完整明細時使用）
+const LEDGER_SNAPSHOT_ROWS = [
+  {
+    id: 'snap-pork',
+    raw_name: '國產豬肉 (150 g)',
+    standard_name: '環境部 - 豬肉（台灣國產，生鮮）',
+    carbon_kg: 0.98,
+    qty: 1,
+    amount: 45
+  },
+  {
+    id: 'snap-tea',
+    raw_name: '茉莉茶園-蘋果紅茶TR600',
+    standard_name: '環境部 - 茶飲料（含糖，發酵，包裝）',
+    carbon_kg: 0.53,
+    qty: 1,
+    amount: 25
+  },
+  {
+    id: 'snap-noodle',
+    raw_name: '(A)來一客杯麵鮮蝦魚板風味',
+    standard_name: '環境部 - 速食麵（具動物性成分，含湯）',
+    carbon_kg: 0.09,
+    qty: 1,
+    amount: 25
+  }
+]
 
 const cleanItemQueryText = (text = '') => {
   return String(text || '')
@@ -124,7 +152,7 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
       }
     }
   } catch (err) {
-    console.warn('對齊碳帳本明細失敗：', err)
+    console.warn('對齊碳排明細失敗：', err)
   }
   return {
     standard_name: normalizedName,
@@ -132,30 +160,29 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
   }
 }
 
-/**
- * 減碳差額公式：預估減碳量 = 原品項碳排量 - 替代品碳排量（>= 0）
- * 省錢差額公式：預估省下金額 = 原品項金額 - 替代品金額（>= 0）
- */
+// 差額公式：預估減碳量 = 原品項碳排量 - 替代品碳排量（上限不超過原品項碳排量）
 const calculateReductionKg = (originalCarbonKg, altCarbonKg) => {
-  const diff = Number(originalCarbonKg || 0) - Number(altCarbonKg || 0)
-  return Number(Math.max(0, diff).toFixed(2))
+  const orig = Math.max(0, Number(originalCarbonKg || 0))
+  const alt = Math.max(0, Number(altCarbonKg || 0))
+  return Number(Math.min(orig, Math.max(0, orig - alt)).toFixed(2))
 }
 
+// 差額公式：預估省下金額 = 原品項金額 - 替代品金額（>= 0）
 const calculateSavingsNtd = (originalAmount, altAmount) => {
   const diff = Number(originalAmount || 0) - Number(altAmount || 0)
   return Math.max(0, Math.round(diff))
 }
 
-const mapLedgerDetailToAdvice = (item) => {
+const mapDetailToAdvice = (item) => {
   const text = `${item.raw_name} ${item.standard_name}`
   const originalKg = Number(item.carbon_kg || 0)
   const qty = Math.max(1, Number(item.qty || 1))
-  const originalAmount = Number(item.amount || 0)
+  const baseAmt = Number(item.amount || 0) > 0 ? Number(item.amount) : qty * 30
 
   if (/豬|豬肉/.test(text)) {
-    const altCarbonKg = originalKg * 0.45
-    const altAmount = originalAmount > 0 ? originalAmount * 0.75 : qty * 20
-    const baseAmt = originalAmount > 0 ? originalAmount : qty * 40
+    // 板豆腐 150g 碳排約 0.24 kg
+    const altCarbonKg = 0.24 * qty
+    const altAmount = Math.max(0, baseAmt - 20)
     return {
       suggested_alternative: '板豆腐 / 豆干',
       estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
@@ -164,38 +191,37 @@ const mapLedgerDetailToAdvice = (item) => {
   }
 
   if (/紅茶|綠茶|奶茶|茶|飲料|飲品/.test(text)) {
-    const altCarbonKg = originalKg * 0.35
-    const altAmount = originalAmount > 0 ? originalAmount * 0.75 : qty * 20
-    const baseAmt = originalAmount > 0 ? originalAmount : qty * 30
+    // 自備環保杯無包裝茶飲碳排約 0.14 kg
+    const altCarbonKg = 0.14 * qty
+    const altAmount = Math.max(0, baseAmt - 10)
     return {
-      suggested_alternative: '自備環保杯（無包裝茶飲／白開水）',
+      suggested_alternative: '自備環保杯',
       estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
       estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
     }
   }
 
   if (/杯麵|泡麵|速食麵|麵/.test(text)) {
-    const altCarbonKg = originalKg * 0.60
-    const altAmount = originalAmount > 0 ? originalAmount * 0.80 : qty * 20
-    const baseAmt = originalAmount > 0 ? originalAmount : qty * 30
+    // 自煮原型麵食碳排約 0.05 kg
+    const altCarbonKg = 0.05 * qty
+    const altAmount = Math.max(0, baseAmt - 10)
     return {
-      suggested_alternative: '自煮原型麵食／非油炸麵',
+      suggested_alternative: '自煮原型麵食',
       estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
       estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
     }
   }
 
-  const altCarbonKg = originalKg * 0.60
-  const altAmount = originalAmount > 0 ? originalAmount * 0.80 : qty * 15
-  const baseAmt = originalAmount > 0 ? originalAmount : qty * 25
+  const altCarbonKg = originalKg * 0.5
+  const altAmount = Math.max(0, baseAmt - 10)
   return {
-    suggested_alternative: '低碳排替代選項',
+    suggested_alternative: '低碳排替代品',
     estimated_reduction_kg: calculateReductionKg(originalKg, altCarbonKg),
     estimated_savings_ntd: calculateSavingsNtd(baseAmt, altAmount)
   }
 }
 
-const loadAdviceFromLedgerDetails = async () => {
+const loadAdviceFromLedger = async () => {
   isLoading.value = true
   const phone = (localStorage.getItem('user_phone') || '').trim()
   const detailRows = []
@@ -279,10 +305,12 @@ const loadAdviceFromLedgerDetails = async () => {
 
   await Promise.all(tasks)
 
-  adviceRows.value = [...detailRows]
+  const sourceRows = detailRows.length > 0 ? detailRows : LEDGER_SNAPSHOT_ROWS
+
+  adviceRows.value = [...sourceRows]
     .sort((a, b) => Number(b.carbon_kg || 0) - Number(a.carbon_kg || 0))
     .map((item) => {
-      const adv = mapLedgerDetailToAdvice(item)
+      const adv = mapDetailToAdvice(item)
       return {
         id: item.id,
         high_carbon_item: item.raw_name,
@@ -304,7 +332,7 @@ const totalSavingsNtd = computed(() => {
 })
 
 onMounted(() => {
-  loadAdviceFromLedgerDetails()
+  loadAdviceFromLedger()
 })
 </script>
 
