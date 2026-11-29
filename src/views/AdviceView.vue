@@ -66,7 +66,7 @@ const API_BASE_URL = (
 const isLoading = ref(false)
 const adviceRows = ref([])
 
-// 對齊碳排明細 3 筆資料的預設基準（當後端／本機尚未有完整明細時使用）
+// 對齊碳排明細 3 筆資料的預設基準
 const LEDGER_SNAPSHOT_ROWS = [
   {
     id: 'snap-pork',
@@ -99,6 +99,14 @@ const cleanItemQueryText = (text = '') => {
     .replace(/\u3000/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+const formatUnitShort = (unit = '') => {
+  const u = String(unit || '').trim()
+  if (!u || u === '公克' || u === '公克 (g)' || u.toLowerCase() === 'g') return 'g'
+  if (u === '毫升' || u === '毫升 (ml)' || u.toLowerCase() === 'ml') return 'ml'
+  if (u === '公斤' || u === '公斤 (kg)' || u.toLowerCase() === 'kg') return 'kg'
+  return u
 }
 
 const isDiscountOrInvalidItem = (item) => {
@@ -175,13 +183,13 @@ const calculateSavingsNtd = (originalAmount, altAmount) => {
 
 const mapDetailToAdvice = (item) => {
   const text = `${item.raw_name} ${item.standard_name}`
-  const originalKg = Number(item.carbon_kg || 0)
+  const originalKg = Math.max(0, Number(item.carbon_kg || 0))
   const qty = Math.max(1, Number(item.qty || 1))
   const baseAmt = Number(item.amount || 0) > 0 ? Number(item.amount) : qty * 30
 
   if (/豬|豬肉/.test(text)) {
-    // 板豆腐 150g 碳排約 0.24 kg
-    const altCarbonKg = 0.24 * qty
+    // 替代品（板豆腐/豆干）碳排約為原肉品碳排的 25%（且不超過原碳排）
+    const altCarbonKg = Math.min(originalKg, originalKg * 0.25)
     const altAmount = Math.max(0, baseAmt - 20)
     return {
       suggested_alternative: '板豆腐 / 豆干',
@@ -191,8 +199,8 @@ const mapDetailToAdvice = (item) => {
   }
 
   if (/紅茶|綠茶|奶茶|茶|飲料|飲品/.test(text)) {
-    // 自備環保杯無包裝茶飲碳排約 0.14 kg
-    const altCarbonKg = 0.14 * qty
+    // 替代品（自備環保杯）碳排約為原包裝茶飲的 26%
+    const altCarbonKg = Math.min(originalKg, originalKg * 0.26)
     const altAmount = Math.max(0, baseAmt - 10)
     return {
       suggested_alternative: '自備環保杯',
@@ -202,8 +210,8 @@ const mapDetailToAdvice = (item) => {
   }
 
   if (/杯麵|泡麵|速食麵|麵/.test(text)) {
-    // 自煮原型麵食碳排約 0.05 kg
-    const altCarbonKg = 0.05 * qty
+    // 替代品（自煮原型麵食）碳排約為原速食麵的 55%
+    const altCarbonKg = Math.min(originalKg, originalKg * 0.55)
     const altAmount = Math.max(0, baseAmt - 10)
     return {
       suggested_alternative: '自煮原型麵食',
@@ -212,7 +220,7 @@ const mapDetailToAdvice = (item) => {
     }
   }
 
-  const altCarbonKg = originalKg * 0.5
+  const altCarbonKg = Math.min(originalKg, originalKg * 0.5)
   const altAmount = Math.max(0, baseAmt - 10)
   return {
     suggested_alternative: '低碳排替代品',
@@ -279,6 +287,7 @@ const loadAdviceFromLedger = async () => {
           const cleanedIngName = cleanItemQueryText(ing.ingredient_name)
           if (!cleanedIngName || portion <= 0) return
           const unitLabel = ing.unit || 'g'
+          const unitShort = formatUnitShort(unitLabel)
           const { queryName, queryQty } = buildIngredientQuery(cleanedIngName, portion, unitLabel)
           tasks.push(
             requestItemAlignment({
@@ -288,7 +297,7 @@ const loadAdviceFromLedger = async () => {
             }).then((aligned) => {
               detailRows.push({
                 id: `meal-${meal.record_id || mIdx}-${iIdx}`,
-                raw_name: `${cleanedIngName} (${portion} ${unitLabel})`,
+                raw_name: `${cleanedIngName} (${portion} ${unitShort})`,
                 standard_name: aligned.standard_name,
                 carbon_kg: aligned.carbon_kg,
                 qty: 1,
