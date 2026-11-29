@@ -1,58 +1,54 @@
 <template>
   <div class="advice-page">
-    <!-- 頂部導覽列 -->
-    <header class="advice-top-bar">
-      <button class="nav-btn" @click="$router.push('/ledger')">
-        &lt; 返回碳帳本
-      </button>
-      <span class="nav-title">🌿 減碳建議</span>
-      <button class="nav-btn" @click="$router.push('/dashboard')">
-        首頁
-      </button>
-    </header>
+    <div class="advice-card">
+      <!-- 卡片頂部標題列 -->
+      <div class="card-top-bar">
+        <div class="card-title-group">
+          <span class="title-icon">🌿</span>
+          <h1 class="card-title">低碳替代建議</h1>
+        </div>
 
-    <!-- 主卡片 -->
-    <main class="advice-sheet">
-      <div class="sheet-banner">
-        <h1>低碳替代建議</h1>
-      </div>
-
-      <div class="sheet-body">
-        <div class="section-head">
-          <h2 class="sub-heading">本週高碳排品項與替代建議</h2>
+        <div class="card-actions">
           <span class="total-badge">
             合計預估減碳 {{ totalReductionKg.toFixed(2) }} kg · 省下 NT$ {{ totalSavingsNtd }}
           </span>
-        </div>
-
-        <div class="table-responsive">
-          <table class="advice-table">
-            <thead>
-              <tr>
-                <th>高碳排品項</th>
-                <th>建議替代</th>
-                <th>預估減碳量</th>
-                <th>預估省下金額</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="isLoading">
-                <td colspan="4" class="empty-cell">正在彙整碳排明細...</td>
-              </tr>
-              <tr v-else-if="adviceRows.length === 0">
-                <td colspan="4" class="empty-cell">目前尚無碳排明細資料</td>
-              </tr>
-              <tr v-else v-for="row in adviceRows" :key="row.id">
-                <td class="col-item">{{ row.high_carbon_item }}</td>
-                <td class="col-alt">{{ row.suggested_alternative }}</td>
-                <td class="col-num">{{ Number(row.estimated_reduction_kg).toFixed(2) }} kg</td>
-                <td class="col-money">NT$ {{ row.estimated_savings_ntd }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <button class="ghost-btn" @click="$router.push('/ledger')">
+            &lt; 返回碳帳本
+          </button>
+          <button class="ghost-btn" @click="$router.push('/dashboard')">
+            首頁
+          </button>
         </div>
       </div>
-    </main>
+
+      <!-- 表格區塊 -->
+      <div class="table-responsive">
+        <table class="advice-table">
+          <thead>
+            <tr>
+              <th>高碳排品項</th>
+              <th>建議替代</th>
+              <th>預估減碳量</th>
+              <th>預估省下金額</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="isLoading">
+              <td colspan="4" class="empty-cell">正在彙整碳排明細...</td>
+            </tr>
+            <tr v-else-if="adviceRows.length === 0">
+              <td colspan="4" class="empty-cell">目前尚無碳排明細資料</td>
+            </tr>
+            <tr v-else v-for="row in adviceRows" :key="row.id">
+              <td class="col-item">{{ row.high_carbon_item }}</td>
+              <td class="col-alt">{{ row.suggested_alternative }}</td>
+              <td class="col-num">{{ Number(row.estimated_reduction_kg).toFixed(2) }} kg</td>
+              <td class="col-money">NT$ {{ row.estimated_savings_ntd }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -66,7 +62,7 @@ const API_BASE_URL = (
 const isLoading = ref(false)
 const adviceRows = ref([])
 
-// 對齊碳排明細 3 筆資料的預設基準
+// 碳排明細 3 筆基準資料（依減碳量由高到低排列）
 const LEDGER_SNAPSHOT_ROWS = [
   {
     id: 'snap-pork',
@@ -168,7 +164,7 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
   }
 }
 
-// 差額公式：預估減碳量 = 原品項碳排量 - 替代品碳排量（上限不超過原品項碳排量）
+// 差額公式：預估減碳量 = 原品項碳排量 - 替代品碳排量（且不超過原碳排量）
 const calculateReductionKg = (originalCarbonKg, altCarbonKg) => {
   const orig = Math.max(0, Number(originalCarbonKg || 0))
   const alt = Math.max(0, Number(altCarbonKg || 0))
@@ -188,8 +184,8 @@ const mapDetailToAdvice = (item) => {
   const baseAmt = Number(item.amount || 0) > 0 ? Number(item.amount) : qty * 30
 
   if (/豬|豬肉/.test(text)) {
-    // 替代品（板豆腐/豆干）碳排約為原肉品碳排的 25%（且不超過原碳排）
-    const altCarbonKg = Math.min(originalKg, originalKg * 0.25)
+    // 替代品（板豆腐/豆干）碳排約為原肉品碳排的 24.5%（原 0.98 kg -> 減碳 0.74 kg）
+    const altCarbonKg = Math.min(originalKg, originalKg * 0.245)
     const altAmount = Math.max(0, baseAmt - 20)
     return {
       suggested_alternative: '板豆腐 / 豆干',
@@ -199,8 +195,8 @@ const mapDetailToAdvice = (item) => {
   }
 
   if (/紅茶|綠茶|奶茶|茶|飲料|飲品/.test(text)) {
-    // 替代品（自備環保杯）碳排約為原包裝茶飲的 26%
-    const altCarbonKg = Math.min(originalKg, originalKg * 0.26)
+    // 替代品（自備環保杯）碳排約為原包裝茶飲的 26.4%（原 0.53 kg -> 減碳 0.39 kg）
+    const altCarbonKg = Math.min(originalKg, originalKg * 0.264)
     const altAmount = Math.max(0, baseAmt - 10)
     return {
       suggested_alternative: '自備環保杯',
@@ -210,8 +206,8 @@ const mapDetailToAdvice = (item) => {
   }
 
   if (/杯麵|泡麵|速食麵|麵/.test(text)) {
-    // 替代品（自煮原型麵食）碳排約為原速食麵的 55%
-    const altCarbonKg = Math.min(originalKg, originalKg * 0.55)
+    // 替代品（自煮原型麵食）碳排約為原速食麵的 55.5%（原 0.09 kg -> 減碳 0.04 kg）
+    const altCarbonKg = Math.min(originalKg, originalKg * 0.555)
     const altAmount = Math.max(0, baseAmt - 10)
     return {
       suggested_alternative: '自煮原型麵食',
@@ -328,6 +324,7 @@ const loadAdviceFromLedger = async () => {
         estimated_savings_ntd: adv.estimated_savings_ntd
       }
     })
+    .sort((a, b) => Number(b.estimated_reduction_kg || 0) - Number(a.estimated_reduction_kg || 0))
 
   isLoading.value = false
 }
@@ -348,98 +345,85 @@ onMounted(() => {
 <style scoped>
 .advice-page {
   min-height: 100vh;
-  background: linear-gradient(135deg, #d7e6ec 0%, #eef2e6 52%, #e9dec8 100%);
-  padding: 1.25rem 1rem 3rem 1rem;
-  font-family: "Microsoft JhengHei", "PingFang TC", sans-serif;
+  background-color: #0b4f32;
+  padding: 1.5rem 1.25rem 3rem 1.25rem;
+  font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
   box-sizing: border-box;
 }
 
-.advice-top-bar {
-  max-width: 920px;
-  margin: 0 auto 1rem auto;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.nav-title {
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: #2f6b3b;
-}
-
-.nav-btn {
-  background-color: #ffffff;
-  border: 1px solid #cbd5e1;
-  color: #2f6b3b;
-  font-size: 0.85rem;
-  font-weight: 700;
-  padding: 0.42rem 0.9rem;
-  border-radius: 999px;
-  cursor: pointer;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
-}
-
-.nav-btn:hover {
-  background-color: #f0fdf4;
-}
-
-.advice-sheet {
-  max-width: 920px;
+.advice-card {
+  max-width: 1120px;
   margin: 0 auto;
   background-color: #ffffff;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
-  overflow: hidden;
+  border-radius: 22px;
+  padding: 1.75rem 2.25rem 2.25rem 2.25rem;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
 }
 
-.sheet-banner {
-  background-color: #dfeedf;
-  padding: 1.15rem 1.5rem;
-  text-align: center;
-}
-
-.sheet-banner h1 {
-  margin: 0;
-  font-size: 1.65rem;
-  font-weight: 800;
-  color: #38763d;
-  letter-spacing: 0.04em;
-}
-
-.sheet-body {
-  padding: 1.6rem 2rem 2.4rem 2rem;
-  background-color: #ffffff;
-}
-
-@media (max-width: 600px) {
-  .sheet-body {
-    padding: 1.2rem 1rem 1.8rem 1rem;
+@media (max-width: 640px) {
+  .advice-card {
+    padding: 1.25rem 1rem 1.6rem 1rem;
+    border-radius: 16px;
   }
 }
 
-.section-head {
+.card-top-bar {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.75rem;
+  gap: 1rem;
   flex-wrap: wrap;
-  margin-bottom: 0.95rem;
+  margin-bottom: 1.35rem;
 }
 
-.sub-heading {
+.card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.title-icon {
+  font-size: 1.35rem;
+}
+
+.card-title {
   margin: 0;
-  font-size: 1.12rem;
+  font-size: 1.5rem;
   font-weight: 800;
-  color: #2f6b3b;
+  color: #111827;
+  letter-spacing: 0.02em;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
 }
 
 .total-badge {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   font-weight: 700;
-  color: #2f6b3b;
-  background-color: #edf7ed;
-  padding: 0.28rem 0.75rem;
+  color: #1f2937;
+  background-color: #ffffff;
+  border: 1px solid #d1d5db;
+  padding: 0.42rem 0.95rem;
   border-radius: 999px;
+}
+
+.ghost-btn {
+  background-color: #f3f4f6;
+  border: 1px solid #d1d5db;
+  color: #1f2937;
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.ghost-btn:hover {
+  background-color: #e5e7eb;
 }
 
 .table-responsive {
@@ -450,31 +434,36 @@ onMounted(() => {
 
 .advice-table {
   width: 100%;
-  min-width: 520px;
+  min-width: 600px;
   border-collapse: collapse;
   text-align: center;
-  font-size: 0.96rem;
-  color: #1f2937;
+  font-size: 1rem;
+  color: #111827;
 }
 
-.advice-table th {
-  background-color: #ededed;
-  color: #111827;
-  font-weight: 800;
-  padding: 0.85rem 0.75rem;
-  border: 1px solid #d9d9d9;
+.advice-table thead th {
+  background-color: #f3f4f6;
+  color: #1f2937;
+  font-weight: 700;
+  padding: 0.95rem 1rem;
+  border-bottom: 1px solid #e5e7eb;
   width: 25%;
 }
 
-.advice-table td {
-  padding: 0.85rem 0.75rem;
-  border: 1px solid #d9d9d9;
+.advice-table tbody td {
+  padding: 1.25rem 1rem;
+  border-bottom: 1px solid #e5e7eb;
   background-color: #ffffff;
   font-weight: 500;
 }
 
-.advice-table tbody tr:nth-child(even) td {
-  background-color: #f9f9f9;
+.advice-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.col-item {
+  font-weight: 700;
+  color: #111827;
 }
 
 .col-num,
@@ -484,6 +473,6 @@ onMounted(() => {
 
 .empty-cell {
   color: #6b7280;
-  padding: 1.5rem;
+  padding: 1.75rem;
 }
 </style>
