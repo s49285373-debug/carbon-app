@@ -41,12 +41,18 @@
         <p v-if="rangeErrorMsg" class="range-error-text">⚠️ {{ rangeErrorMsg }}</p>
       </section>
 
-      <!-- 2. 區間總碳排放量摘要 -->
-      <section class="summary-single">
+      <!-- 2. 區間總碳排放量與生活化用電換算摘要 -->
+      <section class="summary-grid">
         <div class="kpi-card highlight-green">
           <span class="kpi-label">區間總碳排放量</span>
           <strong class="kpi-value">{{ totalCarbonKg.toFixed(2) }} <small>kg CO₂e</small></strong>
           <span class="kpi-sub">含隱形碳成本 {{ hiddenCarbonKg.toFixed(2) }} kg</span>
+        </div>
+
+        <div class="kpi-card">
+          <span class="kpi-label">相當於家庭用電</span>
+          <strong class="kpi-value elec-val">{{ equivalentElectricityKwh }} <small>度</small></strong>
+          <span class="kpi-sub">依經濟部電力排碳係數 {{ ELECTRICITY_FACTOR }} 換算</span>
         </div>
       </section>
 
@@ -124,15 +130,15 @@
                     <small class="source-mini">{{ row.date }} · {{ row.source_badge }}</small>
                   </td>
                   <td class="col-std">{{ row.standard_name }}</td>
-                  <td class="num-col">{{ row.unit_factor.toFixed(2) }}</td>
-                  <td class="num-col"><strong>{{ row.carbon_kg.toFixed(2) }}</strong> kg</td>
+                  <td class="num-col">{{ Number(row.unit_factor || 0).toFixed(2) }}</td>
+                  <td class="num-col"><strong>{{ Number(row.carbon_kg || 0).toFixed(2) }}</strong> kg</td>
                   <td class="col-conf">
                     <span
                       class="conf-badge"
-                      :class="row.confidence < 0.75 || row.is_estimated ? 'is-estimated' : 'is-verified'"
+                      :class="isRowEstimated(row) ? 'is-estimated' : 'is-verified'"
                     >
-                      {{ row.confidence.toFixed(2) }}
-                      <template v-if="row.confidence < 0.75 || row.is_estimated"> 估算</template>
+                      {{ Number(row.confidence || 0).toFixed(2) }}
+                      <template v-if="isRowEstimated(row)"> 估算</template>
                     </span>
                   </td>
                 </tr>
@@ -150,14 +156,14 @@
         <h4>🔍 碳排推估依據與手動校正</h4>
 
         <div class="info-box">
-          <p><strong>原始品名：</strong>{{ selectedDetailRow.raw_name }}（數量：{{ selectedDetailRow.quantity }}）</p>
+          <p><strong>原始品名：</strong>{{ selectedDetailRow.raw_name }}（計算基數：{{ selectedDetailRow.effective_quantity }} {{ selectedDetailRow.declared_unit }}）</p>
           <p><strong>目前對齊：</strong>{{ selectedDetailRow.standard_name }}</p>
-          <p><strong>單位碳係數：</strong>{{ selectedDetailRow.unit_factor.toFixed(4) }} kg CO₂e / {{ selectedDetailRow.declared_unit }}</p>
-          <p><strong>推估碳排量：</strong>{{ selectedDetailRow.carbon_kg.toFixed(4) }} kg CO₂e（隱形碳：{{ selectedDetailRow.hidden_carbon_cost_kg.toFixed(4) }} kg）</p>
+          <p><strong>單位碳係數：</strong>{{ Number(selectedDetailRow.unit_factor || 0).toFixed(4) }} kg CO₂e / {{ selectedDetailRow.declared_unit }}</p>
+          <p><strong>推估碳排量：</strong>{{ Number(selectedDetailRow.carbon_kg || 0).toFixed(4) }} kg CO₂e（隱形碳：{{ Number(selectedDetailRow.hidden_carbon_cost_kg || 0).toFixed(4) }} kg）</p>
           <p>
-            <strong>信心分數：</strong>{{ selectedDetailRow.confidence.toFixed(2) }}
-            <span v-if="selectedDetailRow.confidence < 0.75 || selectedDetailRow.is_estimated" class="warn-tag">
-              （低於 0.75，目前採類別平均估算）
+            <strong>信心分數：</strong>{{ Number(selectedDetailRow.confidence || 0).toFixed(2) }}
+            <span v-if="isRowEstimated(selectedDetailRow)" class="warn-tag">
+              （低於 0.75 或屬估算品項，建議核對或手動校正）
             </span>
           </p>
           <p><strong>係數來源：</strong>{{ selectedDetailRow.factor_source }}</p>
@@ -199,6 +205,9 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'https://carbon-backend-production-fcf9bbe5.up.railway.app'
 ).replace(/\/+$/, '')
 
+const ELECTRICITY_FACTOR = 0.495
+const CONFIDENCE_THRESHOLD = 0.75
+
 const FALLBACK_FACTOR_OPTIONS = [
   {
     factor_name: '一般綜合消費（類別平均）',
@@ -227,6 +236,11 @@ const selectedDetailRow = ref(null)
 const selectedCorrectionKey = ref(FALLBACK_FACTOR_OPTIONS[0].factor_code)
 
 const alignmentCache = new Map()
+
+const isRowEstimated = (row) => {
+  if (!row) return false
+  return Number(row.confidence ?? 0) < CONFIDENCE_THRESHOLD || Boolean(row.is_estimated)
+}
 
 watch(selectedDetailRow, (row) => {
   if (row) {
@@ -275,6 +289,13 @@ const normalizeDateDash = (str) => {
   return String(str || '').trim().replaceAll('/', '-').slice(0, 10)
 }
 
+const cleanItemQueryText = (text = '') => {
+  return String(text || '')
+    .replace(/\u3000/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 const isDiscountOrInvalidItem = (item) => {
   const name = String(item?.item_name || '').trim()
   const amt = Number(item?.amount || 0)
@@ -294,7 +315,7 @@ const resolveFallbackCategoryKey = (text = '', defaultKey = 'living') => {
   if (/捷運|公車|高鐵|火車|客運|加油|停車|uber|計程車|交通|票/.test(s)) {
     return 'transport'
   }
-  if (/便當|餐|飯|麵|肉|蛋|菜|蔬|果|餅乾|麵包|零食|滷味|火鍋|食品|飲料/.test(s)) {
+  if (/便當|餐|飯|麵|肉|蛋|菜|蔬|果|餅乾|麵包|零食|滷味|火鍋|食品|飲料|泡麵|杯麵/.test(s)) {
     return 'food'
   }
   return defaultKey
@@ -349,8 +370,9 @@ const loadFactorOptions = async () => {
 }
 
 const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKey = 'food' }) => {
+  const normalizedName = cleanItemQueryText(itemName)
   const cleanQty = Math.max(0.01, Number(quantity || 1))
-  const cacheKey = `${itemName}__${cleanQty}__${fallbackCategoryKey}`
+  const cacheKey = `${normalizedName}__${cleanQty}__${fallbackCategoryKey}`
   if (alignmentCache.has(cacheKey)) {
     return alignmentCache.get(cacheKey)
   }
@@ -360,7 +382,7 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        item_name: itemName,
+        item_name: normalizedName,
         quantity: cleanQty,
         fallback_category_key: fallbackCategoryKey
       })
@@ -369,7 +391,9 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
     if (res.ok) {
       const data = await res.json()
       const totalKg = Number(data.total_kg_co2e ?? data.kg_co2e ?? 0)
-      const unitFactor = Number(data.unit_kg_co2e ?? data.kg_co2e ?? (cleanQty > 0 ? totalKg / cleanQty : 0))
+      const unitFactor = Number(
+        data.unit_kg_co2e ?? data.kg_co2e ?? (cleanQty > 0 ? totalKg / cleanQty : 0)
+      )
       const hiddenKg = Number(data.hidden_carbon_cost_kg ?? totalKg * defaultHiddenRatio.value)
       const confidence = Number(data.confidence ?? 0)
       const standardName = data.factor_name || data.standard_name || '一般綜合消費（類別平均）'
@@ -378,11 +402,12 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
         data.category_label || data.category || '',
         fallbackCategoryKey
       )
-      const sourceText = data.factor_source || data.source || (
-        factorCode
+      const sourceText =
+        data.factor_source ||
+        data.source ||
+        (factorCode
           ? `環境部產品碳足跡係數庫（${factorCode}）`
-          : '後端語意對齊／類別平均係數'
-      )
+          : '後端語意對齊／類別平均係數')
 
       const mapped = {
         standard_name: standardName,
@@ -393,7 +418,7 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
         hidden_carbon_cost_kg: Number(hiddenKg.toFixed(4)),
         declared_unit: data.declared_unit || '件',
         confidence,
-        is_estimated: Boolean(data.is_estimated) || confidence < 0.75,
+        is_estimated: Boolean(data.is_estimated) || confidence < CONFIDENCE_THRESHOLD,
         factor_source: sourceText,
         basis: data.basis || ''
       }
@@ -425,19 +450,25 @@ const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKe
 }
 
 const buildIngredientQuery = (name, portion, unit) => {
-  const cleanName = String(name || '').trim()
+  const cleanName = cleanItemQueryText(name)
   const u = String(unit || '').trim()
   const uLower = u.toLowerCase()
+  const p = Number(portion || 0)
+
+  // 蛋類以顆數/份量為主，避免將重量直接誤套非蛋類係數
+  if (/蛋/.test(cleanName) && (u === '顆' || u === '個' || u === '份' || !u)) {
+    return { queryName: `${cleanName} ${p}顆`, queryQty: Math.max(0.01, p) }
+  }
   if (u === '公克' || u.includes('公克') || uLower === 'g' || uLower.includes('(g)')) {
-    return { queryName: `${cleanName} ${portion}g`, queryQty: 1 }
+    return { queryName: `${cleanName} ${p}g`, queryQty: 1 }
   }
   if (u === '公斤' || u.includes('公斤') || uLower === 'kg' || uLower.includes('(kg)')) {
-    return { queryName: `${cleanName} ${portion * 1000}g`, queryQty: 1 }
+    return { queryName: `${cleanName} ${p * 1000}g`, queryQty: 1 }
   }
   if (u === '毫升' || u.includes('毫升') || uLower === 'ml' || uLower.includes('(ml)')) {
-    return { queryName: `${cleanName} ${portion}ml`, queryQty: 1 }
+    return { queryName: `${cleanName} ${p}ml`, queryQty: 1 }
   }
-  return { queryName: cleanName, queryQty: Math.max(0.01, portion) }
+  return { queryName: cleanName, queryQty: Math.max(0.01, p) }
 }
 
 const loadCarbonData = async () => {
@@ -466,22 +497,23 @@ const loadCarbonData = async () => {
     items.forEach((it, itemIdx) => {
       if (isDiscountOrInvalidItem(it)) return
       const qty = Math.max(1, Number(it.quantity || 1))
+      const cleanedName = cleanItemQueryText(it.item_name)
       const fallbackCatKey = resolveFallbackCategoryKey(
-        `${it.item_name || ''} ${inv.merchant_name || ''} ${inv.category_name || ''}`,
+        `${cleanedName} ${inv.merchant_name || ''} ${inv.category_name || ''}`,
         'living'
       )
 
       alignmentTasks.push(
         requestItemAlignment({
-          itemName: it.item_name,
+          itemName: cleanedName,
           quantity: qty,
           fallbackCategoryKey: fallbackCatKey
         }).then((aligned) => ({
           uid: `inv-${inv.id || invIdx}-${itemIdx}`,
           date: dateDash,
           source_badge: inv.invoice_number ? `發票(${inv.invoice_number})` : '發票',
-          raw_name: it.item_name,
-          quantity: qty,
+          raw_name: cleanedName,
+          effective_quantity: qty,
           category: aligned.category,
           standard_name: aligned.standard_name,
           factor_code: aligned.factor_code,
@@ -507,14 +539,16 @@ const loadCarbonData = async () => {
         const ings = Array.isArray(meal.ingredients) ? meal.ingredients : []
         ings.forEach((ing, iIdx) => {
           const portion = Number(ing.portion_amount || 0)
-          if (!ing.ingredient_name || portion <= 0) return
+          const cleanedIngName = cleanItemQueryText(ing.ingredient_name)
+          if (!cleanedIngName || portion <= 0) return
 
+          const unitLabel = ing.unit || 'g'
           const { queryName, queryQty } = buildIngredientQuery(
-            ing.ingredient_name,
+            cleanedIngName,
             portion,
-            ing.unit || 'g'
+            unitLabel
           )
-          const fallbackCatKey = resolveFallbackCategoryKey(ing.ingredient_name, 'food')
+          const fallbackCatKey = resolveFallbackCategoryKey(cleanedIngName, 'food')
 
           alignmentTasks.push(
             requestItemAlignment({
@@ -525,8 +559,8 @@ const loadCarbonData = async () => {
               uid: `meal-${meal.record_id || mIdx}-${iIdx}`,
               date: dateDash,
               source_badge: `餐點(${meal.meal_name || '自製'})`,
-              raw_name: `${ing.ingredient_name} (${portion}${ing.unit || 'g'})`,
-              quantity: queryQty,
+              raw_name: `${cleanedIngName} (${portion}${unitLabel})`,
+              effective_quantity: queryQty,
               category: aligned.category,
               standard_name: aligned.standard_name,
               factor_code: aligned.factor_code,
@@ -574,6 +608,11 @@ const hiddenCarbonKg = computed(() => {
   return Number(sum.toFixed(2))
 })
 
+const equivalentElectricityKwh = computed(() => {
+  if (totalCarbonKg.value <= 0) return 0
+  return Math.round(totalCarbonKg.value / ELECTRICITY_FACTOR)
+})
+
 const categoryBreakdown = computed(() => {
   const palette = {
     食品飲料: '#10b981',
@@ -611,7 +650,7 @@ const donutGradientStyle = computed(() => {
 
 const displayedDetailRows = computed(() => {
   if (!onlyLowConfidence.value) return filteredCarbonRecords.value
-  return filteredCarbonRecords.value.filter((r) => r.confidence < 0.75 || r.is_estimated)
+  return filteredCarbonRecords.value.filter((r) => isRowEstimated(r))
 })
 
 const applyManualCorrection = async () => {
@@ -623,8 +662,11 @@ const applyManualCorrection = async () => {
 
   isCorrecting.value = true
   const row = selectedDetailRow.value
-  const newCarbonKg = Number((row.quantity * chosen.unit_factor).toFixed(4))
-  const newHiddenKg = Number((newCarbonKg * (chosen.hidden_ratio ?? defaultHiddenRatio.value)).toFixed(4))
+  const qty = Math.max(0.01, Number(row.effective_quantity || 1))
+  const unitFactor = Number(chosen.unit_factor || 0)
+  const newCarbonKg = Number((qty * unitFactor).toFixed(4))
+  const hiddenRatio = chosen.hidden_ratio ?? defaultHiddenRatio.value
+  const newHiddenKg = Number((newCarbonKg * hiddenRatio).toFixed(4))
 
   try {
     await fetch(`${API_BASE_URL}/api/carbon/ai/correct`, {
@@ -634,7 +676,7 @@ const applyManualCorrection = async () => {
         item_name: row.raw_name,
         factor_code: chosen.factor_code,
         category_key: chosen.category_key,
-        custom_kg_co2e: chosen.unit_factor
+        custom_kg_co2e: unitFactor
       })
     })
   } catch (err) {
@@ -643,14 +685,14 @@ const applyManualCorrection = async () => {
     row.standard_name = chosen.factor_name
     row.factor_code = chosen.factor_code
     row.category = normalizeDisplayCategory(chosen.category, chosen.category_key)
-    row.unit_factor = chosen.unit_factor
+    row.unit_factor = unitFactor
     row.carbon_kg = newCarbonKg
     row.hidden_carbon_cost_kg = newHiddenKg
     row.declared_unit = chosen.declared_unit || '件'
     row.confidence = 1.0
     row.is_estimated = false
     row.factor_source = `${chosen.source}（使用者手動校正）`
-    row.basis = `使用者手動校正為 ${chosen.factor_name}（${chosen.unit_factor} kg CO2e / ${row.declared_unit}）× 數量 ${row.quantity}`
+    row.basis = `使用者手動校正為 ${chosen.factor_name}（${unitFactor} kg CO₂e / ${row.declared_unit}）× 基數 ${qty}`
     alignmentCache.clear()
     isCorrecting.value = false
     selectedDetailRow.value = null
@@ -800,8 +842,10 @@ onMounted(async () => {
   font-weight: 600;
 }
 
-.summary-single {
-  display: block;
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem;
 }
 
 .kpi-card {
@@ -831,6 +875,10 @@ onMounted(async () => {
   font-size: 1.65rem;
   font-weight: 800;
   color: #065f46;
+}
+
+.kpi-value.elec-val {
+  color: #3e2723;
 }
 
 .kpi-value small {
