@@ -8,33 +8,68 @@
       </div>
     </header>
 
-    <!-- 主要設定清單 -->
     <main class="main-content">
       <div class="settings-card">
-        
         <div class="setting-section-title">個人資料管理</div>
-        
-        <!-- 個人資料設定 -->
-        <div class="setting-item" @click="handleProfileSetting">
-          <div class="setting-text">
-            <span class="setting-title-text">個人資料設定</span>
-            <span class="setting-desc">管理您的暱稱與基本資料</span>
+
+        <!-- 個人資料：暱稱（可編輯）、手機號碼（唯讀） -->
+        <div class="form-block">
+          <label class="field-label">手機號碼（帳號）</label>
+          <div class="readonly-value">{{ maskedPhone }}</div>
+
+          <label class="field-label" for="nickname-input">暱稱</label>
+          <div class="inline-row">
+            <input
+              id="nickname-input"
+              v-model="nicknameInput"
+              maxlength="20"
+              class="text-input"
+              placeholder="1～20 個字元"
+            />
+            <button class="save-btn" :disabled="savingProfile" @click="saveProfile">
+              {{ savingProfile ? '儲存中...' : '儲存' }}
+            </button>
           </div>
-          <span class="arrow">&gt;</span>
         </div>
 
-        <!-- 綁定載具條碼 -->
-        <div class="setting-item" @click="handleBarcodeBinding">
-          <div class="setting-text">
-            <span class="setting-title-text">綁定載具條碼</span>
-            <span class="setting-desc">手機條碼設定與雲端發票同步</span>
+        <!-- 綁定載具條碼（表 4-1-2-1-2-2-1：/ 開頭，後接 7 碼大寫英數字或 + - .） -->
+        <div class="form-block">
+          <label class="field-label" for="carrier-input">手機條碼載具</label>
+          <div class="inline-row">
+            <input
+              id="carrier-input"
+              :value="carrierInput"
+              @input="onCarrierInput"
+              maxlength="8"
+              class="text-input mono"
+              placeholder="/AB12+34"
+            />
+            <button class="save-btn" :disabled="savingCarrier" @click="saveCarrier">
+              {{ savingCarrier ? '綁定中...' : '確認綁定' }}
+            </button>
           </div>
-          <span class="arrow">&gt;</span>
+          <p class="hint-text">
+            目前綁定：<strong>{{ currentCarrier || '尚未綁定' }}</strong>
+            <button v-if="currentCarrier" class="link-btn" @click="removeCarrier">解除綁定</button>
+          </p>
+          <p class="hint-text muted">
+            本期尚未串接財政部 API 自動下載明細，發票請以掃描 QR Code 或手動輸入登錄。
+          </p>
         </div>
+
+        <!-- APP 推播通知 UI：通知開關 -->
+        <div class="form-block">
+          <label class="field-label">推播通知</label>
+          <label class="toggle-row">
+            <input type="checkbox" :checked="notifyEnabled" :disabled="savingNotify" @change="toggleNotify($event.target.checked)" />
+            <span>本週消費碳排超過門檻時通知我</span>
+          </label>
+        </div>
+
+        <p v-if="message" :class="['msg', isError ? 'msg-error' : 'msg-success']">{{ message }}</p>
 
         <div class="setting-section-title mt-4">帳號安全</div>
 
-        <!-- 登出 -->
         <div class="setting-item logout-item" @click="handleLogout">
           <div class="setting-text">
             <span class="setting-title-text text-red">登出系統</span>
@@ -42,54 +77,128 @@
           </div>
           <span class="arrow text-red">&gt;</span>
         </div>
-
       </div>
     </main>
   </div>
 </template>
 
 <script setup>
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { apiFetch, session } from '../api'
 
 const router = useRouter()
+const CARRIER_REGEX = /^\/[0-9A-Z+\-.]{7}$/
 
-// 返回上一頁（儀表板）
-const goBack = () => {
-  router.push('/dashboard')
+const phone = ref(session.phone)
+const nicknameInput = ref(session.nickname)
+const carrierInput = ref('')
+const currentCarrier = ref('')
+const savingProfile = ref(false)
+const savingCarrier = ref(false)
+const notifyEnabled = ref(true)
+const savingNotify = ref(false)
+const message = ref('')
+const isError = ref(false)
+
+const maskedPhone = computed(() =>
+  phone.value.length === 10 ? `${phone.value.slice(0, 4)}***${phone.value.slice(7)}` : phone.value
+)
+
+const showMsg = (text, error = false) => {
+  message.value = text
+  isError.value = error
 }
 
-// 點擊個人資料設定
-const handleProfileSetting = () => {
-  const phone = localStorage.getItem('user_phone') || '未知'
-  const nickname = localStorage.getItem('user_nickname') || '使用者'
-  alert(`目前登入帳號：${phone}\n您的暱稱：${nickname}`)
-}
+const goBack = () => router.push(session.isAdmin ? '/admin' : '/dashboard')
 
-// 點擊綁定載具條碼
-const handleBarcodeBinding = () => {
-  const currentBarcode = localStorage.getItem('user_barcode') || '尚未綁定'
-  const newBarcode = prompt('請輸入您的手機條碼 (例如: /AB1234Q)：', currentBarcode === '尚未綁定' ? '' : currentBarcode)
-  if (newBarcode !== null) {
-    if (newBarcode.trim() === '') {
-      localStorage.removeItem('user_barcode')
-      alert('已清除載具條碼綁定')
-    } else {
-      localStorage.setItem('user_barcode', newBarcode.trim())
-      alert(`載具條碼綁定成功：${newBarcode.trim()}`)
-    }
+const loadProfile = async () => {
+  try {
+    const { data } = await apiFetch('/api/users/me')
+    phone.value = data.phone
+    nicknameInput.value = data.nickname
+    currentCarrier.value = data.carrier_barcode || ''
+    carrierInput.value = data.carrier_barcode || ''
+    notifyEnabled.value = data.notify_enabled !== false
+  } catch (err) {
+    showMsg(err.message, true)
   }
 }
 
-// 登出系統並跳轉回登入畫面
+const saveProfile = async () => {
+  const nick = nicknameInput.value.trim()
+  if (nick.length < 1 || nick.length > 20) {
+    showMsg('暱稱需為 1～20 個字元', true)
+    return
+  }
+  savingProfile.value = true
+  try {
+    const res = await apiFetch('/api/users/me', { method: 'PUT', body: { nickname: nick } })
+    session.setNickname(nick)
+    showMsg(res.message || '個人資料已更新')
+  } catch (err) {
+    showMsg(err.message, true)
+  } finally {
+    savingProfile.value = false
+  }
+}
+
+// 自動轉大寫並限制可用字元
+const onCarrierInput = (e) => {
+  carrierInput.value = e.target.value.toUpperCase().replace(/[^0-9A-Z+\-./]/g, '').slice(0, 8)
+}
+
+const saveCarrier = async () => {
+  const code = carrierInput.value.trim()
+  if (!CARRIER_REGEX.test(code)) {
+    showMsg('載具條碼格式錯誤：需以 / 開頭，後接 7 碼大寫英數字或 + - . 符號', true)
+    return
+  }
+  savingCarrier.value = true
+  try {
+    const res = await apiFetch('/api/users/me/carrier', { method: 'PUT', body: { carrier_barcode: code } })
+    currentCarrier.value = res.data.carrier_barcode
+    showMsg(res.message)
+  } catch (err) {
+    showMsg(err.message, true)
+  } finally {
+    savingCarrier.value = false
+  }
+}
+
+const removeCarrier = async () => {
+  if (!confirm('確定要解除載具條碼綁定嗎？')) return
+  try {
+    const res = await apiFetch('/api/users/me/carrier', { method: 'DELETE' })
+    currentCarrier.value = ''
+    carrierInput.value = ''
+    showMsg(res.message)
+  } catch (err) {
+    showMsg(err.message, true)
+  }
+}
+
+const toggleNotify = async (enabled) => {
+  savingNotify.value = true
+  try {
+    await apiFetch('/api/users/me/notify', { method: 'PUT', body: { notify_enabled: enabled } })
+    notifyEnabled.value = enabled
+    showMsg(enabled ? '已開啟每週高碳排通知' : '已關閉每週高碳排通知')
+  } catch (err) {
+    showMsg(err.message, true)
+  } finally {
+    savingNotify.value = false
+  }
+}
+
 const handleLogout = () => {
   if (confirm('確定要登出系統嗎？')) {
-    localStorage.removeItem('user_nickname')
-    localStorage.removeItem('user_phone')
-    localStorage.removeItem('user_barcode')
-    alert('已成功登出')
+    session.clear()
     router.push('/login')
   }
 }
+
+onMounted(loadProfile)
 </script>
 
 <style scoped>
@@ -218,5 +327,112 @@ const handleLogout = () => {
 
 .text-red {
   color: #dc2626 !important;
+}
+
+.form-block {
+  padding: 0.75rem 1.5rem 1rem;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.field-label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #374151;
+  margin: 0.5rem 0 0.35rem;
+}
+
+.readonly-value {
+  font-size: 0.95rem;
+  color: #111827;
+  padding: 0.4rem 0;
+}
+
+.inline-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.text-input {
+  flex: 1;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+  font-size: 0.95rem;
+  color: #111827;
+  background: #fff;
+}
+
+.text-input.mono {
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: 0.08em;
+}
+
+.save-btn {
+  background-color: #059669;
+  color: #fff;
+  border: none;
+  border-radius: 10px;
+  padding: 0 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.save-btn:disabled {
+  background-color: #6ee7b7;
+  cursor: not-allowed;
+}
+
+.hint-text {
+  font-size: 0.8rem;
+  color: #374151;
+  margin: 0.5rem 0 0;
+}
+
+.hint-text.muted {
+  color: #6b7280;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  color: #dc2626;
+  cursor: pointer;
+  font-size: 0.8rem;
+  margin-left: 0.5rem;
+}
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.9rem;
+  color: #374151;
+  cursor: pointer;
+}
+
+.toggle-row input {
+  width: 20px;
+  height: 20px;
+  accent-color: #059669;
+}
+
+.msg {
+  margin: 0.75rem 1.5rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.msg-success {
+  color: #047857;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+}
+
+.msg-error {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
 }
 </style>

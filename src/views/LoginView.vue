@@ -40,6 +40,8 @@
           />
         </div>
 
+        <p v-if="errorMsg" class="error-msg">{{ errorMsg }}</p>
+
         <!-- 綠色登入按鈕（送出中會停用，避免重複送出） -->
         <button type="submit" class="login-btn" :disabled="loading">
           {{ loading ? '登入中...' : '登入' }}
@@ -59,69 +61,53 @@
 
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { apiFetch, session } from '../api'
 
 const router = useRouter()
+const route = useRoute()
 const phone = ref('')
 const password = ref('')
 const loading = ref(false)
+const errorMsg = ref('')
 
 // 限制手機欄位只能輸入數字，並自動截斷至 10 碼
 const handlePhoneInput = (e) => {
-  let value = e.target.value.replace(/\D/g, '')
-  if (value.length > 10) {
-    value = value.slice(0, 10)
-  }
-  phone.value = value
+  phone.value = e.target.value.replace(/\D/g, '').slice(0, 10)
 }
 
 const handleLogin = async () => {
   if (loading.value) return
+  errorMsg.value = ''
 
-  // 強制驗證台灣手機號碼格式 (09 開頭，後面 8 位數字)
-  const phoneRegex = /^09\d{8}$/
-  if (!phoneRegex.test(phone.value)) {
-    alert('手機號碼格式錯誤！請輸入以 09 開頭且共 10 碼的數字（例如: 0912345678）')
+  // 手機號碼：09 開頭之 10 碼數字（表 4-1-2-1-1-2-1）
+  if (!/^09\d{8}$/.test(phone.value)) {
+    errorMsg.value = '手機號碼格式錯誤！請輸入以 09 開頭且共 10 碼的數字（例如: 0912345678）'
+    return
+  }
+  if (!password.value) {
+    errorMsg.value = '請輸入密碼'
     return
   }
 
   loading.value = true
   try {
-    // 動態讀取環境變數的後端網址（支援 Railway 雲端或本機）
-    const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
-
-    // 使用 JavaScript 內建的 fetch 發送登入請求
-    const response = await fetch(`${API_BASE_URL}/api/login`, {
+    const data = await apiFetch('/api/login', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        phone: phone.value,
-        password: password.value
-      })
+      auth: false,
+      body: { phone: phone.value, password: password.value }
     })
-
-    const data = await response.json().catch(() => ({}))
-
-    if (!response.ok) {
-      throw new Error(data.detail || '登入失敗')
-    }
-
-    // 取得後端回傳的暱稱
-    const userNickname = data.nickname || '使用者'
-
-    // 將暱稱與帳號存入 localStorage
-    localStorage.setItem('user_nickname', userNickname)
-    localStorage.setItem('user_phone', phone.value)
-
-    alert('登入成功！')
-    // 成功後跳轉至儀表板畫面
-    router.push('/dashboard')
-
+    session.save({
+      token: data.token,
+      phone: phone.value,
+      nickname: data.nickname,
+      role: data.role
+    })
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    router.push(redirect || (data.role === 'admin' ? '/admin' : '/dashboard'))
   } catch (error) {
-    console.error('登入失敗:', error.message)
-    alert('登入失敗，請檢查手機號碼或密碼是否正確')
+    // 後端訊息（例如「手機號碼或密碼錯誤」）直接顯示，不再一律顯示同一句
+    errorMsg.value = error.message || '登入失敗，請稍後再試'
   } finally {
     loading.value = false
   }
@@ -135,7 +121,7 @@ const handleLogin = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-image: url('/src/assets/forest-bg.jpg');
+  background-image: url('../assets/forest-bg.jpg');
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -218,6 +204,16 @@ const handleLogin = async () => {
 .login-btn:disabled {
   background-color: #6ee7b7;
   cursor: not-allowed;
+}
+
+.error-msg {
+  color: #b91c1c;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.85rem;
+  margin: 0 0 0.5rem;
 }
 
 /* 下方先註冊按鈕 (無框線) */

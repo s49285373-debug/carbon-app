@@ -10,6 +10,10 @@
         <span class="user-nickname-tag">{{ nickname }}</span>
         <h1>帳本</h1>
       </div>
+      <!-- APP 推播通知 UI：接收推播() -->
+      <button class="bell-btn" title="通知" @click="openNotifications">
+        🔔<span v-if="unreadCount > 0" class="bell-badge">{{ unreadCount }}</span>
+      </button>
     </header>
 
     <!-- 主要內容區塊 -->
@@ -148,7 +152,7 @@
                 </div>
 
                 <div class="record-bottom-tags">
-                  <span class="tag-items">📦 {{ getSubstantiveItems(inv?.items || []).length }} 項</span>
+                  <span class="tag-items">📦 {{ getSubstantiveItems(inv?.items || []).length }} 項 · ☁️ {{ Number(inv.carbon_kg || 0).toFixed(2) }} kg CO₂e</span>
                   <div class="record-right-actions">
                     <span
                       class="tag-source"
@@ -306,7 +310,7 @@
               <div class="guide-corners">
                 <div class="mock-receipt">
                   <div class="receipt-header">電子發票證明聯</div>
-                  <div class="receipt-period">115年09-10月</div>
+                  <div class="receipt-period">{{ periods[currentPeriodIndex] }}</div>
                   <div class="receipt-num">FG-49916892</div>
                   <div class="receipt-barcode">|||| ||| || |||| |||</div>
                   <div class="receipt-qrs">
@@ -338,92 +342,23 @@
           </div>
 
           <div class="official-editor-body">
+            <!-- 手動輸入消費明細（表 4-1-2-1-2-2-1）：消費日期、品名、數量、單價為必填 -->
             <div class="official-field">
               <div class="official-label-row">
                 <label class="official-label">
-                  <span>發票類型 <span class="official-req">*</span></span>
-                </label>
-              </div>
-              <div class="official-select-wrap">
-                <select v-model="tradEditorForm.invoice_type_label" class="official-control official-select">
-                  <option value="傳統發票">傳統發票</option>
-                  <option value="電子發票">電子發票</option>
-                </select>
-                <span class="official-select-arrow">⌄</span>
-              </div>
-            </div>
-
-            <div class="official-field">
-              <div class="official-label-row">
-                <label class="official-label">
-                  <span>發票日期 <span class="official-req">*</span></span>
+                  <span>消費日期 <span class="official-req">*</span></span>
                 </label>
               </div>
               <input
-                type="text"
+                type="date"
                 v-model="tradEditorForm.purchase_date"
-                placeholder="請輸入發票日期"
+                :max="todayIso()"
                 class="official-control official-manual-date"
               />
             </div>
 
-            <div class="official-field">
-              <div class="official-label-row">
-                <label class="official-label">
-                  <span>發票號碼 <span class="official-req">*</span></span>
-                </label>
-              </div>
-              <div class="official-code-split">
-                <input
-                  type="text"
-                  v-model="tradEditorForm.track_alpha"
-                  maxlength="2"
-                  placeholder="EF"
-                  class="official-control official-alpha"
-                />
-                <input
-                  type="text"
-                  v-model="tradEditorForm.track_digits"
-                  maxlength="8"
-                  inputmode="numeric"
-                  placeholder="54403818"
-                  class="official-control official-digits"
-                />
-              </div>
-            </div>
-
-            <div class="official-field">
-              <div class="official-label-row">
-                <label class="official-label">
-                  <span>發票金額 <span class="official-req">*</span></span>
-                </label>
-              </div>
-              <input
-                type="number"
-                min="0"
-                v-model.number="tradEditorForm.total_amount"
-                placeholder="0"
-                class="official-control"
-              />
-            </div>
-
-            <div class="official-field">
-              <div class="official-label-row">
-                <label class="official-label">
-                  <span>商家名稱 <span class="official-count">{{ (tradEditorForm.merchant_name || '').length }}/20</span></span>
-                </label>
-              </div>
-              <input
-                type="text"
-                maxlength="20"
-                v-model="tradEditorForm.merchant_name"
-                placeholder="請輸入商家名稱"
-                class="official-control"
-              />
-            </div>
-
             <div class="official-items-block">
-              <div class="official-items-title">商品明細</div>
+              <div class="official-items-title">消費明細 <span class="official-req">*</span></div>
 
               <div
                 v-for="(item, idx) in (tradEditorForm.items || [])"
@@ -437,38 +372,97 @@
                 <input
                   type="text"
                   v-model="item.item_name"
-                  placeholder="請輸入商品名稱"
+                  maxlength="60"
+                  placeholder="品名（必填，例如：國產豬肉 300g）"
                   class="official-control official-item-name"
                 />
                 <div class="official-item-grid">
-                  <input
-                    type="number"
-                    min="1"
-                    v-model.number="item.quantity"
-                    placeholder="數量"
-                    class="official-control"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    v-model.number="item.amount"
-                    placeholder="金額"
-                    class="official-control"
-                  />
+                  <label class="official-mini-label">
+                    數量
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      v-model.number="item.quantity"
+                      placeholder="數量"
+                      class="official-control"
+                    />
+                  </label>
+                  <label class="official-mini-label">
+                    單價
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      v-model.number="item.unit_price"
+                      placeholder="單價"
+                      class="official-control"
+                    />
+                  </label>
                 </div>
+                <div class="official-item-subtotal">小計 NT$ {{ (Number(item.quantity || 0) * Number(item.unit_price || 0)).toFixed(0) }}</div>
               </div>
+
+              <div class="official-manual-total">合計 NT$ {{ manualItemsTotal.toFixed(0) }}</div>
 
               <button type="button" class="official-add-item-btn" @click="addTradItemRow">
                 <span class="official-plus-circle">+</span>
                 <span>新增商品明細</span>
               </button>
 
+              <details class="official-optional-box">
+                <summary>其他資訊（選填）</summary>
+                <div class="official-field">
+                  <label class="official-label"><span>發票類型</span></label>
+                  <div class="official-select-wrap">
+                    <select v-model="tradEditorForm.invoice_type_label" class="official-control official-select">
+                      <option value="傳統發票">傳統發票</option>
+                      <option value="電子發票">電子發票</option>
+                    </select>
+                    <span class="official-select-arrow">⌄</span>
+                  </div>
+                </div>
+                <div class="official-field">
+                  <label class="official-label"><span>發票號碼（未填由系統自動編號）</span></label>
+                  <div class="official-code-split">
+                    <input
+                      type="text"
+                      v-model="tradEditorForm.track_alpha"
+                      maxlength="2"
+                      placeholder="EF"
+                      class="official-control official-alpha"
+                    />
+                    <input
+                      type="text"
+                      v-model="tradEditorForm.track_digits"
+                      maxlength="8"
+                      inputmode="numeric"
+                      placeholder="54403818"
+                      class="official-control official-digits"
+                    />
+                  </div>
+                </div>
+                <div class="official-field">
+                  <label class="official-label">
+                    <span>商家名稱 <span class="official-count">{{ (tradEditorForm.merchant_name || '').length }}/20</span></span>
+                  </label>
+                  <input
+                    type="text"
+                    maxlength="20"
+                    v-model="tradEditorForm.merchant_name"
+                    placeholder="請輸入商家名稱"
+                    class="official-control"
+                  />
+                </div>
+              </details>
+
               <button
                 type="button"
                 class="official-confirm-passbook-btn"
+                :disabled="isSavingManual"
                 @click="submitTraditionalInvoice"
               >
-                確認儲存至發票存摺
+                {{ isSavingManual ? '儲存並推估碳排中...' : '確認儲存' }}
               </button>
 
               <button
@@ -651,7 +645,7 @@
         <section class="page-card">
           <h3 class="section-title mb-3 text-dark">⚙️ 設定會員</h3>
           <div class="settings-list-card">
-            <div class="setting-item" @click="$router.push('/profile')">
+            <div class="setting-item" @click="$router.push('/member')">
               <div class="setting-text">
                 <span class="setting-title-text">個人資料設定</span>
                 <span class="setting-desc">管理您的暱稱與基本資料</span>
@@ -659,7 +653,7 @@
               <span class="arrow">&gt;</span>
             </div>
 
-            <div class="setting-item" @click="$router.push('/barcode')">
+            <div class="setting-item" @click="$router.push('/member')">
               <div class="setting-text">
                 <span class="setting-title-text">綁定載具條碼</span>
                 <span class="setting-desc">手機條碼設定與雲端發票同步</span>
@@ -680,13 +674,44 @@
 
     </main>
 
+    <!-- 通知列表彈窗 -->
+    <div v-if="showNotifications" class="manual-modal-overlay" @click.self="showNotifications = false">
+      <div class="manual-modal-card receipt-detail-modal">
+        <div class="notify-head">
+          <h4>🔔 通知</h4>
+          <button v-if="unreadCount > 0" class="view-passbook-link" @click="markAllRead">全部標為已讀</button>
+        </div>
+        <p class="notify-hint">
+          每週（週一至週日）消費碳排超過 {{ weeklyThresholdKg }} kg CO₂e 時會提醒你
+          <template v-if="!notifyEnabled">（目前已在會員中心關閉通知）</template>
+        </p>
+        <div v-if="notifications.length === 0" class="fallback-detail-note">目前沒有通知</div>
+        <div
+          v-for="n in notifications"
+          :key="n.id"
+          class="notify-item"
+          :class="{ unread: !n.is_read }"
+          @click="openNotification(n)"
+        >
+          <div class="notify-title">
+            <span>{{ n.title }}</span>
+            <small>{{ (n.created_at || '').slice(5, 16) }}</small>
+          </div>
+          <p>{{ n.message }}</p>
+        </div>
+        <div class="modal-btn-row">
+          <button class="primary-action-btn" @click="showNotifications = false">關閉</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 餐點明細檢視彈窗 -->
     <div v-if="selectedMealDetail" class="manual-modal-overlay" @click.self="selectedMealDetail = null">
       <div class="manual-modal-card receipt-detail-modal">
         <div class="detail-top-header">
           <span class="detail-period-badge">{{ formatRocPeriodBadge(selectedMealDetail.created_date || selectedMealDetail.meal_date) }}</span>
           <h4 class="detail-invoice-no">{{ selectedMealDetail.meal_name }}</h4>
-          <p class="detail-date-line">記錄編號：{{ selectedMealDetail.record_id || selectedMealDetail.id }} · {{ selectedMealDetail.created_date || selectedMealDetail.meal_date }}</p>
+          <p class="detail-date-line">記錄編號：{{ selectedMealDetail.record_id }} · {{ selectedMealDetail.created_date || selectedMealDetail.meal_date }}</p>
         </div>
 
         <div class="detail-meta-box">
@@ -698,27 +723,78 @@
           <div class="detail-items-head">
             <span>食材名稱</span>
             <span>份量</span>
-            <span>單位</span>
+            <span>碳排 kg</span>
           </div>
           <div
             class="detail-item-row"
             v-for="(ing, idx) in (selectedMealDetail.ingredients || [])"
             :key="idx"
           >
-            <span class="detail-item-name">{{ ing.ingredient_name }}</span>
-            <span class="detail-item-qty">{{ Number(ing.portion_amount || 0).toFixed(2) }}</span>
-            <span class="detail-item-amt">{{ ing.unit }}</span>
+            <span class="detail-item-name">
+              {{ ing.ingredient_name }}
+              <small v-if="ing.factor_name" class="item-carbon-note" :class="{ 'is-est': ing.is_estimated }">
+                {{ ing.factor_name }}<template v-if="ing.is_estimated">（估算）</template>
+              </small>
+            </span>
+            <span class="detail-item-qty">{{ Number(ing.portion_amount || 0).toFixed(2) }} {{ ing.unit }}</span>
+            <span class="detail-item-amt">{{ Number(ing.carbon_kg || 0).toFixed(2) }}</span>
           </div>
         </div>
 
         <div class="modal-btn-row">
           <button
             class="delete-modal-btn"
-            @click="deleteMealRecord(selectedMealDetail.record_id ?? selectedMealDetail.id)"
+            @click="deleteMealRecord(selectedMealDetail.id)"
           >
             刪除此筆
           </button>
           <button class="primary-action-btn" @click="selectedMealDetail = null">關閉</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 掃描結果 UI（4.1.2.2.1）：顯示解析與語意對齊結果，可修正後確認儲存 -->
+    <div v-if="scanConfirm" class="manual-modal-overlay">
+      <div class="manual-modal-card receipt-detail-modal scan-confirm-modal">
+        <h4 class="scan-confirm-title">確認掃描結果</h4>
+        <p v-if="scanConfirm.is_duplicate" class="scan-confirm-dup">⚠️ 此發票已登錄過，無法重複儲存</p>
+        <div class="scan-confirm-grid">
+          <label>發票號碼
+            <input v-model="scanConfirm.invoice_number" maxlength="10" class="official-control" />
+          </label>
+          <label>開立日期
+            <input type="date" v-model="scanConfirm.purchase_date" :max="todayIso()" class="official-control" />
+          </label>
+        </div>
+        <p class="scan-confirm-store">{{ scanConfirm.store_name || '未提供店家' }} · {{ scanConfirm.category_name || '一般消費' }}</p>
+
+        <div class="scan-confirm-items">
+          <div v-for="(item, idx) in scanConfirm.items" :key="idx" class="scan-confirm-item">
+            <input v-model="item.item_name" maxlength="60" class="official-control scan-item-name" placeholder="品名" />
+            <div class="scan-item-row">
+              <label>數量<input type="number" min="0.01" step="0.01" v-model.number="item.quantity" class="official-control" /></label>
+              <label>單價<input type="number" step="1" v-model.number="item.unit_price" class="official-control" /></label>
+              <button type="button" class="official-item-del" @click="scanConfirm.items.splice(idx, 1)">移除</button>
+            </div>
+            <small v-if="item.standard_name" class="item-carbon-note" :class="{ 'is-est': item.is_estimated }">
+              ≈ {{ Number(item.carbon_kg || 0).toFixed(2) }} kg CO₂e · {{ item.standard_name }} · 信心 {{ Number(item.confidence || 0).toFixed(2) }}<template v-if="item.is_estimated">（估算值，已可計入碳帳本）</template>
+            </small>
+            <small v-else class="item-carbon-note">不列入碳排（折扣或非商品）</small>
+          </div>
+        </div>
+
+        <div class="detail-total-bar carbon-total-bar">
+          <span>預估碳足跡</span>
+          <strong>{{ Number(scanConfirm.carbon_kg || 0).toFixed(2) }} kg CO₂e</strong>
+        </div>
+        <p v-if="scanConfirmError" class="scan-confirm-dup">{{ scanConfirmError }}</p>
+
+        <div class="modal-btn-row">
+          <button class="delete-modal-btn" :disabled="scanConfirmBusy" @click="cancelScanConfirm">取消</button>
+          <button class="secondary-action-btn" :disabled="scanConfirmBusy" @click="recalcScanConfirm">修正</button>
+          <button class="primary-action-btn" :disabled="scanConfirmBusy || scanConfirm.is_duplicate" @click="confirmScanSave">
+            {{ scanConfirmBusy ? '處理中...' : '確認儲存' }}
+          </button>
         </div>
       </div>
     </div>
@@ -767,6 +843,9 @@
             <span class="detail-item-name">
               {{ item.item_name }}
               <small v-if="!isSubstantiveProductItem(item)" class="discount-tag">折扣／折讓</small>
+              <small v-else-if="item.record_id" class="item-carbon-note" :class="{ 'is-est': item.is_estimated }">
+                ≈ {{ Number(item.carbon_kg || 0).toFixed(2) }} kg CO₂e · {{ item.standard_name }} · 信心 {{ Number(item.confidence || 0).toFixed(2) }}<template v-if="item.is_estimated">（估算）</template>
+              </small>
             </span>
             <span class="detail-item-qty">x{{ item.quantity }}</span>
             <span class="detail-item-amt">{{ item.amount }}</span>
@@ -783,6 +862,10 @@
         <div class="detail-total-bar">
           <span>合計金額</span>
           <strong>TWD {{ Number(selectedInvoiceDetail.total_amount || 0).toLocaleString() }}</strong>
+        </div>
+        <div class="detail-total-bar carbon-total-bar">
+          <span>碳足跡（含隱形碳 {{ Number(selectedInvoiceDetail.hidden_carbon_kg || 0).toFixed(2) }} kg）</span>
+          <strong>{{ Number(selectedInvoiceDetail.carbon_kg || 0).toFixed(2) }} kg CO₂e</strong>
         </div>
 
         <div class="modal-btn-row">
@@ -823,6 +906,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import jsQR from 'jsqr'
+import { apiFetch, session, todayIso } from '../api'
 
 const router = useRouter()
 const nickname = ref('使用者')
@@ -831,14 +915,7 @@ const currentTab = ref('home')
 const previousTabBeforeManual = ref('home')
 const previousTabBeforeMeal = ref('home')
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || 'https://carbon-backend-production-fcf9bbe5.up.railway.app'
-).replace(/\/+$/, '')
-
 const totalCarbonKg = ref(0)
-const mealCarbonMap = ref({})
-const homeAlignmentCache = new Map()
-
 const QUICK_MEAL_INGREDIENTS = [
   '國產豬肉',
   '白飯',
@@ -860,6 +937,7 @@ const isExtracting = ref(false)
 const isSyncingInvoices = ref(false)
 const isSyncingMeals = ref(false)
 const isSavingMeal = ref(false)
+const isSavingManual = ref(false)
 const lastExtractedInvoice = ref(null)
 const isCameraRunning = ref(false)
 const cameraStatusMsg = ref('')
@@ -879,10 +957,29 @@ let rightFallbackTimer = null
 const RIGHT_QR_HOLD_MS = 6000
 const LEFT_WAIT_RIGHT_MS = 1800
 
-const periods = ['115年07–08月', '115年09–10月', '115年11–12月']
-const currentPeriodIndex = ref(2)
-const mealPeriods = ['115年07–08月', '115年09–10月', '115年11–12月']
-const currentMealPeriodIndex = ref(2)
+// 發票期別（雙月）：自動產生最近 6 期，不再寫死 115 年的 3 個期別
+const buildPeriods = (count = 6) => {
+  const now = new Date()
+  let year = now.getFullYear()
+  let endMonth = now.getMonth() + 1
+  if (endMonth % 2 === 1) endMonth += 1
+  const list = []
+  for (let i = 0; i < count; i++) {
+    const startMonth = endMonth - 1
+    const pad = (n) => String(n).padStart(2, '0')
+    list.unshift(`${year - 1911}年${pad(startMonth)}–${pad(endMonth)}月`)
+    endMonth -= 2
+    if (endMonth <= 0) {
+      endMonth += 12
+      year -= 1
+    }
+  }
+  return list
+}
+const periods = buildPeriods()
+const currentPeriodIndex = ref(periods.length - 1)
+const mealPeriods = periods
+const currentMealPeriodIndex = ref(periods.length - 1)
 
 const showSearchBar = ref(false)
 const searchKeyword = ref('')
@@ -967,141 +1064,65 @@ const formatRocPeriodBadge = (dateStr) => {
   return `${rocYear}年${pad(oddStart)}–${pad(evenEnd)}月`
 }
 
-const generateMealRecordId = () => {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  const rand = String(Math.floor(Math.random() * 900) + 100)
-  return `REC${y}${m}${d}${rand}`
-}
-
+// 後端餐點資料 → 畫面使用格式
+const UNIT_SHORT = { '公克 (g)': 'g', '公斤 (kg)': 'kg', '毫升 (ml)': 'ml', 份: '份' }
 const normalizeMealRecord = (raw) => {
   const safeRaw = raw && typeof raw === 'object' ? raw : {}
-  const rawItems = Array.isArray(safeRaw.items)
-    ? safeRaw.items
-    : Array.isArray(safeRaw.ingredients)
-    ? safeRaw.ingredients
-    : []
-
-  const normalizedIngredients = rawItems
-    .filter((it) => it && typeof it === 'object')
-    .map((it) => {
-      const qtyVal = roundDecimalTwo(it.portion_amount ?? it.quantity ?? 0)
-      return {
-        ingredient_name: String(it.ingredient_name || '').trim().slice(0, 30),
-        portion_amount: qtyVal,
-        quantity: qtyVal,
-        unit: String(it.unit || 'g').trim(),
-        carbon_kg: Number(it.carbon_kg || 0),
-        factor_name: it.factor_name || null
-      }
-    })
-
-  const createdDate = normalizeDateOnly(safeRaw.meal_date || safeRaw.created_date || getTodayFormatted())
-  const rawRecId = String(safeRaw.record_id || safeRaw.id || generateMealRecordId()).slice(0, 30)
-
+  const ingredients = (Array.isArray(safeRaw.items) ? safeRaw.items : []).map((it) => ({
+    ingredient_name: String(it.ingredient_name || '').trim(),
+    portion_amount: Number(it.quantity || 0),
+    unit: UNIT_SHORT[it.unit] || it.unit || 'g',
+    carbon_kg: Number(it.carbon_kg || 0),
+    factor_name: it.factor_name || null,
+    confidence: it.confidence,
+    is_estimated: Boolean(it.is_estimated)
+  }))
+  const createdDate = normalizeDateOnly(safeRaw.meal_date || getTodayFormatted())
   return {
     id: safeRaw.id ?? null,
-    record_id: rawRecId,
-    meal_name: sanitizeMealName(safeRaw.meal_name || ''),
+    record_id: safeRaw.record_no || String(safeRaw.id ?? ''),
+    meal_name: String(safeRaw.meal_name || ''),
     created_date: createdDate,
     meal_date: createdDate,
     carbon_kg: Number(safeRaw.carbon_kg || 0),
-    hidden_carbon_cost: Number(safeRaw.hidden_carbon_cost || 0),
-    ingredients: normalizedIngredients,
-    items: normalizedIngredients
-  }
-}
-
-const MEAL_STORAGE_KEY_PREFIX = 'carbon_meal_records_'
-const getMealStorageKey = () => `${MEAL_STORAGE_KEY_PREFIX}${userPhone.value || 'guest'}`
-
-const loadMealRecordsLocal = () => {
-  try {
-    const raw = localStorage.getItem(getMealStorageKey())
-    if (!raw) return
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed)) {
-      mealList.value = parsed.map(normalizeMealRecord)
-    }
-  } catch {
-    mealList.value = []
-  }
-}
-
-const saveMealRecordsLocal = () => {
-  try {
-    localStorage.setItem(getMealStorageKey(), JSON.stringify(mealList.value || []))
-  } catch {
-    // 忽略儲存例外
+    hidden_carbon_kg: Number(safeRaw.hidden_carbon_kg || 0),
+    is_estimated: Boolean(safeRaw.is_estimated),
+    ingredients,
+    items: ingredients
   }
 }
 
 const syncMealsFromCloud = async () => {
-  loadMealRecordsLocal()
-  if (!userPhone.value) {
-    await refreshMealCarbonMap()
-    return
-  }
   isSyncingMeals.value = true
   try {
-    const url = `${API_BASE_URL}/api/meals?phone=${encodeURIComponent(userPhone.value)}`
-    const res = await fetch(url)
-    if (!res.ok) return
-    const result = await res.json()
-    if (result?.status === 'success' && Array.isArray(result.data)) {
-      mealList.value = result.data.map(normalizeMealRecord)
-      saveMealRecordsLocal()
-    }
+    const result = await apiFetch('/api/meals')
+    mealList.value = (result.data || []).map(normalizeMealRecord)
   } catch (err) {
-    console.warn('同步雲端餐點紀錄失敗，改用本地快取：', err)
+    console.warn('同步雲端餐點紀錄失敗：', err)
   } finally {
     isSyncingMeals.value = false
-    await refreshMealCarbonMap()
   }
 }
 
+// 餐點記錄管理物件：儲存餐點記錄()，碳足跡與隱形碳成本由後端計算
 const saveMealToCloud = async (record) => {
-  if (!userPhone.value) {
-    alert('尚未讀取到登入帳號（phone），請重新登入後再試')
-    return null
-  }
   try {
-    const payload = {
-      phone: userPhone.value,
-      record_id: record.record_id,
-      meal_name: record.meal_name,
-      meal_date: record.created_date,
-      items: (record.ingredients || []).map((ing) => ({
-        ingredient_name: ing.ingredient_name,
-        quantity: roundDecimalTwo(ing.portion_amount),
-        unit: ing.unit === '份' ? '份' : '公克 (g)'
-      }))
-    }
-
-    const res = await fetch(`${API_BASE_URL}/api/meals`, {
+    const result = await apiFetch('/api/meals', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: {
+        meal_name: record.meal_name,
+        meal_date: todayIso(),
+        items: (record.ingredients || []).map((ing) => ({
+          ingredient_name: ing.ingredient_name,
+          quantity: roundDecimalTwo(ing.portion_amount),
+          unit: ing.unit === '份' ? '份' : '公克 (g)'
+        }))
+      }
     })
-
-    const result = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      alert(`儲存餐點失敗（${res.status}）：${result?.detail || '請檢查後端日誌'}`)
-      return null
-    }
-
-    if (result?.data) {
-      return normalizeMealRecord({
-        ...result.data,
-        record_id: result.data.record_id || record.record_id
-      })
-    }
-    return normalizeMealRecord(record)
+    handleWeeklyAlert(result?.weekly_alert)
+    return result?.data ? normalizeMealRecord(result.data) : null
   } catch (err) {
-    console.error('寫入雲端餐點紀錄失敗：', err)
-    alert('無法連線至後端伺服器，餐點尚未存入雲端')
+    alert(`儲存餐點失敗：${err.message}`)
     return null
   }
 }
@@ -1145,29 +1166,24 @@ const submitMealRecord = async () => {
     alert('請至少輸入一項食材品項，且食用份量需大於 0')
     return
   }
+  if (validIngredients.some((ing) => ing.portion_amount > 999.99)) {
+    alert('食用份量需介於 0.01～999.99 之間')
+    return
+  }
 
   isSavingMeal.value = true
   try {
-    const draftRecord = {
-      record_id: generateMealRecordId(),
-      meal_name: mealName,
-      created_date: getTodayFormatted(),
-      ingredients: validIngredients
-    }
-
-    const savedRecord = await saveMealToCloud(draftRecord)
+    const savedRecord = await saveMealToCloud({ meal_name: mealName, ingredients: validIngredients })
     if (!savedRecord) return
 
     mealList.value.unshift(savedRecord)
-    saveMealRecordsLocal()
-    await refreshMealCarbonMap()
     await refreshTotalCarbonKg()
-
+    notifyEstimatedItems(savedRecord.ingredients, '食材')
     mealForm.value = {
       meal_name: '',
       ingredients: [{ ingredient_name: '', portion_amount: 150.0, unit: 'g' }]
     }
-
+    currentMealPeriodIndex.value = mealPeriods.length - 1
     currentTab.value = 'meals'
   } finally {
     isSavingMeal.value = false
@@ -1178,34 +1194,17 @@ const openMealDetail = (meal) => {
   selectedMealDetail.value = normalizeMealRecord(meal)
 }
 
-const deleteMealRecord = async (recordId) => {
-  const target = (mealList.value || []).find(
-    (item) => item.record_id === recordId || item.id === recordId
-  )
-  const dbId = target?.id ?? recordId
-
-  if (userPhone.value && dbId) {
-    try {
-      const url = `${API_BASE_URL}/api/meals/${encodeURIComponent(
-        dbId
-      )}?phone=${encodeURIComponent(userPhone.value)}`
-      await fetch(url, { method: 'DELETE' })
-    } catch (err) {
-      console.warn('刪除雲端餐點紀錄失敗：', err)
-    }
+const deleteMealRecord = async (mealId) => {
+  if (!mealId || !confirm('確定要刪除這筆餐點紀錄嗎？')) return
+  try {
+    await apiFetch(`/api/meals/${encodeURIComponent(mealId)}`, { method: 'DELETE' })
+  } catch (err) {
+    alert(`刪除失敗：${err.message}`)
+    return
   }
-  mealList.value = (mealList.value || []).filter(
-    (item) => item.record_id !== recordId && item.id !== recordId
-  )
-  saveMealRecordsLocal()
-  await refreshMealCarbonMap()
+  mealList.value = (mealList.value || []).filter((item) => item.id !== mealId)
+  if (selectedMealDetail.value?.id === mealId) selectedMealDetail.value = null
   await refreshTotalCarbonKg()
-  if (
-    selectedMealDetail.value &&
-    (selectedMealDetail.value.record_id === recordId || selectedMealDetail.value.id === recordId)
-  ) {
-    selectedMealDetail.value = null
-  }
 }
 
 const filteredMeals = computed(() => {
@@ -1391,56 +1390,68 @@ const reconcileInvoiceAmounts = (items = [], qrTotalAmount = 0) => {
   }
 }
 
-const loadUserSession = () => {
-  const savedNickname = localStorage.getItem('user_nickname')
-  if (savedNickname) {
-    nickname.value = savedNickname
-  }
+// ---- 推播通知（每週高碳排提醒）----
+const notifications = ref([])
+const unreadCount = ref(0)
+const notifyEnabled = ref(true)
+const weeklyThresholdKg = ref(15)
+const showNotifications = ref(false)
 
-  let phone = (localStorage.getItem('user_phone') || '').trim()
-  if (!phone) {
-    try {
-      const rawUser = localStorage.getItem('carbon_user') || localStorage.getItem('user')
-      if (rawUser) {
-        const parsed = JSON.parse(rawUser)
-        const obj = parsed?.data || parsed
-        if (obj?.phone) phone = String(obj.phone).trim()
-        if (obj?.nickname && !savedNickname) nickname.value = String(obj.nickname)
-      }
-    } catch {
-      // 忽略解析例外
-    }
+const loadNotifications = async () => {
+  try {
+    const res = await apiFetch('/api/notifications')
+    notifications.value = res.data || []
+    unreadCount.value = Number(res.unread_count || 0)
+    notifyEnabled.value = Boolean(res.notify_enabled)
+    weeklyThresholdKg.value = Number(res.weekly_threshold_kg || 15)
+  } catch (err) {
+    console.warn('讀取通知失敗：', err)
   }
-  userPhone.value = phone
+}
+
+const openNotifications = async () => {
+  await loadNotifications()
+  showNotifications.value = true
+}
+
+// 開啟減碳建議頁()：點選通知後標示已讀並前往低碳替代建議
+const openNotification = async (n) => {
+  try {
+    const res = await apiFetch(`/api/notifications/${n.id}/read`, { method: 'POST' })
+    showNotifications.value = false
+    router.push(res.link || '/advice')
+  } catch (err) {
+    alert(err.message)
+  }
+}
+
+const markAllRead = async () => {
+  try {
+    await apiFetch('/api/notifications/read-all', { method: 'POST' })
+    await loadNotifications()
+  } catch (err) {
+    alert(err.message)
+  }
+}
+
+// 新增發票／餐點後若觸發本週高碳排提醒，立即顯示
+const handleWeeklyAlert = (weekly) => {
+  if (weekly?.notified) {
+    unreadCount.value += 1
+    alert(`🔔 本週碳排已達 ${weekly.week_carbon_kg} kg CO₂e，超過每週門檻 ${weekly.threshold_kg} kg。點右上角通知可查看低碳替代建議。`)
+  }
+}
+
+const loadUserSession = () => {
+  nickname.value = session.nickname
+  userPhone.value = session.phone
 }
 
 const syncInvoicesFromCloud = async () => {
-  if (!userPhone.value) return
   isSyncingInvoices.value = true
   try {
-    const url = `${API_BASE_URL}/api/invoices?phone=${encodeURIComponent(userPhone.value)}`
-    const res = await fetch(url)
-    if (!res.ok) return
-    const result = await res.json()
-    if (result?.status === 'success' && Array.isArray(result.data)) {
-      invoiceList.value = result.data
-        .filter((inv) => inv && typeof inv === 'object')
-        .map((inv) => {
-          const formattedDate = normalizeDateOnly(inv.purchase_date)
-          const reconciled = reconcileInvoiceAmounts(
-            Array.isArray(inv.items) ? inv.items : [],
-            Number(inv.total_amount || 0)
-          )
-          return {
-            ...inv,
-            purchase_date: formattedDate,
-            total_amount: reconciled.totalAmount,
-            unmatched_diff: reconciled.unmatchedDiff,
-            summary_title: buildSummaryTitle(reconciled.items, inv.merchant_name),
-            items: reconciled.items
-          }
-        })
-    }
+    const result = await apiFetch('/api/invoices')
+    invoiceList.value = (result.data || []).filter((inv) => inv && typeof inv === 'object').map(fromServerInvoice)
   } catch (err) {
     console.warn('同步雲端發票失敗：', err)
   } finally {
@@ -1448,44 +1459,30 @@ const syncInvoicesFromCloud = async () => {
   }
 }
 
-const saveInvoiceToCloud = async (record, sourceType = 'qr') => {
-  if (!userPhone.value) return record
-  try {
-    const normalizedItems = (Array.isArray(record.items) ? record.items : []).map((it) => ({
-      ...it,
-      is_substantive: isSubstantiveProductItem(it)
-    }))
-
-    const res = await fetch(`${API_BASE_URL}/api/invoices`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        phone: userPhone.value,
-        invoice_number: record.invoice_number,
-        purchase_date: normalizeDateOnly(record.purchase_date),
-        random_code: record.random_code || null,
-        seller_tax_id: record.seller_tax_id || null,
-        merchant_name: record.merchant_name,
-        store_name: record.store_name || null,
-        category_name: record.category_name || '一般消費',
-        total_amount: Number(record.total_amount || 0),
-        calc_label: record.calc_label || null,
-        source_type: sourceType,
-        items: normalizedItems
-      })
-    })
-    if (res.ok) {
-      const result = await res.json()
-      const savedData = result?.data || {}
-      return {
-        ...record,
-        id: savedData.id || record.id
-      }
-    }
-  } catch (err) {
-    console.warn('寫入雲端發票失敗，保留本地紀錄：', err)
+// 後端發票資料 → 畫面使用格式（明細已含後端計算的碳排與信心分數）
+const fromServerInvoice = (inv) => {
+  const items = (Array.isArray(inv.items) ? inv.items : []).map((it) => ({
+    ...it,
+    is_substantive: isSubstantiveProductItem(it)
+  }))
+  const itemsSum = Number(items.reduce((acc, it) => acc + Number(it.amount || 0), 0).toFixed(2))
+  const total = Number(inv.total_amount || 0)
+  return {
+    ...inv,
+    purchase_date: normalizeDateOnly(inv.purchase_date),
+    total_amount: total,
+    unmatched_diff: items.length > 0 && total - itemsSum > 0 ? Number((total - itemsSum).toFixed(2)) : 0,
+    summary_title: buildSummaryTitle(items, inv.store_name || inv.merchant_name),
+    items
   }
-  return record
+}
+
+// 儲存發票主檔與明細；碳排一律由後端逐項語意對齊後計算（舊版未送出碳排，資料庫碳排恆為 0）
+// 發票已存在時後端回傳 409，丟出錯誤讓呼叫端顯示「發票已存在」
+const saveInvoiceToCloud = async (record, sourceType = 'qr') => {
+  const result = await apiFetch('/api/invoices', { method: 'POST', body: buildInvoiceBody(record, sourceType) })
+  handleWeeklyAlert(result.weekly_alert)
+  return fromServerInvoice(result.data)
 }
 
 const openInvoiceDetail = (inv) => {
@@ -1539,7 +1536,7 @@ const addTradItemRow = () => {
   tradEditorForm.value.items.push({
     item_name: '',
     quantity: 1,
-    amount: 0
+    unit_price: null
   })
 }
 
@@ -1549,81 +1546,99 @@ const removeTradItemRow = (idx) => {
   }
 }
 
+// 手動輸入消費明細：檢查欄位格式()（表 4-1-2-1-2-2-1）
+//   必填：消費日期（不得晚於今日）、品名、數量（> 0）、單價（≥ 0）；金額 = 數量 × 單價
+//   選填：發票號碼（未填由後端自動產生 MN 流水號）、商家名稱
+const manualItemsTotal = computed(() =>
+  (tradEditorForm.value.items || []).reduce(
+    (sum, it) => sum + Number(it.quantity || 0) * Number(it.unit_price || 0),
+    0
+  )
+)
+
 const submitTraditionalInvoice = async () => {
+  if (isSavingManual.value) return
   const alpha = String(tradEditorForm.value.track_alpha || '').toUpperCase().replace(/[^A-Z]/g, '')
   const digits = String(tradEditorForm.value.track_digits || '').replace(/\D/g, '')
   const manualDate = String(tradEditorForm.value.purchase_date || '').trim()
-  const manualTotal = Math.max(0, Number(tradEditorForm.value.total_amount || 0))
   const isElectronicManual = tradEditorForm.value.invoice_type_label === '電子發票'
 
-  if (!manualDate) {
-    alert('請輸入發票日期')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(manualDate)) {
+    alert('請選擇消費日期')
+    return
+  }
+  if (manualDate > todayIso()) {
+    alert('消費日期不得晚於今日')
+    return
+  }
+  const hasNumber = alpha.length > 0 || digits.length > 0
+  if (hasNumber && (alpha.length !== 2 || digits.length !== 8)) {
+    alert('發票號碼需為 2 碼英文＋8 碼數字，或留空由系統自動編號')
     return
   }
 
-  if (alpha.length !== 2 || digits.length !== 8) {
-    alert('請輸入完整發票號碼（2碼英文＋8碼數字）')
-    return
-  }
-
-  const validItems = (Array.isArray(tradEditorForm.value.items) ? tradEditorForm.value.items : [])
+  const rawItems = (Array.isArray(tradEditorForm.value.items) ? tradEditorForm.value.items : [])
     .filter((it) => String(it?.item_name || '').trim().length > 0)
-    .map((it) => {
-      const qty = Math.max(1, Number(it.quantity || 1))
-      const amt = Math.max(0, Number(it.amount || 0))
-      return {
-        item_name: String(it.item_name || '').trim(),
-        quantity: qty,
-        unit_price: amt > 0 ? Number((amt / qty).toFixed(2)) : 0,
-        amount: amt,
-        is_substantive: true
-      }
-    })
-
-  const itemsSum = validItems.reduce((sum, it) => sum + Number(it.amount || 0), 0)
-  const finalTotalAmount = manualTotal > 0 ? manualTotal : itemsSum
-
-  if (finalTotalAmount <= 0 && validItems.length === 0) {
-    alert('請輸入發票金額或新增商品明細')
+  if (rawItems.length === 0) {
+    alert('請至少輸入一筆消費明細（品名、數量、單價）')
     return
   }
+  if (rawItems.some((it) => !(Number(it.quantity) > 0))) {
+    alert('數量需大於 0')
+    return
+  }
+  if (rawItems.some((it) => it.unit_price === '' || it.unit_price === null || it.unit_price === undefined || Number(it.unit_price) < 0)) {
+    alert('請輸入單價，且單價不可為負數')
+    return
+  }
+  const validItems = rawItems.map((it) => {
+    const qty = Number(Number(it.quantity).toFixed(2))
+    const price = Number(Number(it.unit_price).toFixed(2))
+    return {
+      item_name: String(it.item_name || '').trim().slice(0, 60),
+      quantity: qty,
+      unit_price: price,
+      amount: Number((qty * price).toFixed(2))
+    }
+  })
+  const finalTotalAmount = validItems.reduce((sum, it) => sum + it.amount, 0)
 
-  const invoiceNumber = `${alpha}${digits}`
-  const defaultTypeLabel = isElectronicManual ? '電子發票' : '傳統發票'
+  const defaultTypeLabel = isElectronicManual ? '電子發票' : '手動輸入'
   const storeName = String(tradEditorForm.value.merchant_name || '').trim() || defaultTypeLabel
-  const categoryName = TRACK_CATEGORY_MAP[alpha] || '一般消費'
-  const formattedDate = normalizeDateOnly(manualDate)
   const sourceType = isElectronicManual ? 'electronic' : 'traditional'
 
-  const reconciled = reconcileInvoiceAmounts(validItems, finalTotalAmount)
-  const substantiveCount = getSubstantiveItems(reconciled.items).length
-
-  const record = {
-    id: Date.now() + Math.random(),
-    invoice_number: invoiceNumber,
-    merchant_name: `${storeName} · ${categoryName}`,
-    store_name: storeName,
-    category_name: categoryName,
-    seller_tax_id: '',
-    purchase_date: formattedDate,
-    random_code: '',
-    summary_title:
-      substantiveCount > 0
-        ? buildSummaryTitle(reconciled.items, storeName)
-        : `${storeName}（${defaultTypeLabel}）`,
-    total_amount: reconciled.totalAmount,
-    unmatched_diff: reconciled.unmatchedDiff,
-    calc_label: substantiveCount > 0 ? '逐項商品明細' : `${defaultTypeLabel}金額登錄`,
-    source_type: sourceType,
-    items: reconciled.items
+  isSavingManual.value = true
+  try {
+    const saved = await saveInvoiceToCloud(
+      {
+        invoice_number: hasNumber ? `${alpha}${digits}` : null,
+        purchase_date: manualDate,
+        store_name: storeName,
+        category_name: (hasNumber && TRACK_CATEGORY_MAP[alpha]) || '一般消費',
+        total_amount: finalTotalAmount,
+        items: validItems
+      },
+      sourceType
+    )
+    invoiceList.value.unshift(saved)
+    lastExtractedInvoice.value = saved
+    await refreshTotalCarbonKg()
+    resetTradEditorForm()
+    notifyEstimatedItems(saved.items, '商品')
+    currentPeriodIndex.value = Math.max(0, periods.indexOf(formatRocPeriodBadge(saved.purchase_date)))
+    currentTab.value = 'invoices'
+  } catch (err) {
+    alert(err.status === 409 ? '此發票已登錄過，請勿重複輸入' : `儲存失敗：${err.message}`)
+  } finally {
+    isSavingManual.value = false
   }
+}
 
-  const saved = await saveInvoiceToCloud(record, sourceType)
-  invoiceList.value.unshift(saved)
-  lastExtractedInvoice.value = saved
-  await refreshTotalCarbonKg()
-  resetTradEditorForm()
-  currentTab.value = 'invoices'
+// 例外狀況：資料庫中無對應品項 → 以類別平均估算並提醒使用者
+const notifyEstimatedItems = (items = [], label = '食材') => {
+  const est = (items || []).filter((it) => it.is_estimated).map((it) => it.item_name || it.ingredient_name)
+  if (est.length === 0) return
+  alert(`資料庫中無對應${label}「${est.join('、')}」，已以類別平均估算碳排並計入碳帳本。`)
 }
 
 const parseTaiwanInvoiceQr = (rawPayload) => {
@@ -1652,7 +1667,6 @@ const parseTaiwanInvoiceQr = (rawPayload) => {
       .replaceAll('：', ':')
       .replaceAll('｜', ':')
       .replaceAll('|', ':')
-      .replaceAll('/', ':')
       .replaceAll('\r\n', ':')
       .replaceAll('\n', ':')
       .split(':')
@@ -1808,7 +1822,7 @@ const parseTaiwanInvoiceQr = (rawPayload) => {
 
 const flushPendingInvoice = async () => {
   clearPendingTimersOnly()
-  if (!pendingLeftQr || isExtracting.value) return
+  if (!pendingLeftQr || isExtracting.value || scanConfirm.value) return
 
   const leftSnapshot = pendingLeftQr
   const hasFreshRight =
@@ -1862,6 +1876,7 @@ const scheduleFlushForLeftQr = () => {
 }
 
 const handleFrameQrTexts = async (rawTexts = []) => {
+  if (scanConfirm.value) return // 確認畫面開啟時暫停辨識
   const uniqueTexts = Array.from(
     new Set((Array.isArray(rawTexts) ? rawTexts : []).map((t) => String(t || '').trim()).filter(Boolean))
   )
@@ -2196,192 +2211,74 @@ const startCameraScanner = async () => {
   }
 }
 
+// 手電筒：裝置不支援時維持原狀態並提示（舊版失敗時仍把圖示切成開啟）
 const toggleTorch = async () => {
   const nextTorch = !flashOn.value
   const track = mediaStream.value?.getVideoTracks?.()?.[0]
-  if (track && track.applyConstraints) {
-    try {
-      await track.applyConstraints({
-        advanced: [{ torch: nextTorch }]
-      })
-      flashOn.value = nextTorch
-    } catch (err) {
-      console.warn('此裝置或瀏覽器不支援切換手電筒：', err)
-      flashOn.value = nextTorch
-    }
-  } else {
-    flashOn.value = nextTorch
+  const caps = track?.getCapabilities?.() || {}
+  if (!track || !caps.torch) {
+    cameraStatusMsg.value = '此裝置或瀏覽器不支援手電筒'
+    successToastMsg.value = '此裝置不支援手電筒'
+    setTimeout(() => { successToastMsg.value = '' }, 1800)
+    return
   }
-}
-
-const classifyCarbonCategory = (text = '') => {
-  const s = String(text || '').toLowerCase()
-  if (/茶|咖啡|拿鐵|奶茶|綠豆沙|可可|飲料|飲品|果汁|汽水|水|豆漿/.test(s)) {
-    return 'beverage'
-  }
-  if (/筆電|手機|耳機|滑鼠|鍵盤|螢幕|充電器|3c|電子|平板|相機/.test(s)) {
-    return 'electronics'
-  }
-  if (/捷運|公車|高鐵|火車|客運|加油|停車|uber|計程車|交通|票/.test(s)) {
-    return 'transport'
-  }
-  if (/便當|餐|飯|麵|肉|蛋|菜|蔬|果|餅乾|麵包|零食|滷味|火鍋/.test(s)) {
-    return 'food'
-  }
-  return 'living'
-}
-
-const buildIngredientQuery = (name, portion, unit) => {
-  const cleanName = String(name || '').trim()
-  const u = String(unit || '').trim()
-  const uLower = u.toLowerCase()
-  if (u === '公克' || u.includes('公克') || uLower === 'g' || uLower.includes('(g)')) {
-    return { queryName: `${cleanName} ${portion}g`, queryQty: 1 }
-  }
-  if (u === '公斤' || u.includes('公斤') || uLower === 'kg' || uLower.includes('(kg)')) {
-    return { queryName: `${cleanName} ${portion * 1000}g`, queryQty: 1 }
-  }
-  if (u === '毫升' || u.includes('毫升') || uLower === 'ml' || uLower.includes('(ml)')) {
-    return { queryName: `${cleanName} ${portion}ml`, queryQty: 1 }
-  }
-  return { queryName: cleanName, queryQty: Math.max(0.01, portion) }
-}
-
-const fetchAlignedItemKg = async (itemName, quantity = 1, fallbackCategoryKey = 'food') => {
-  const cleanQty = Math.max(0.01, Number(quantity || 1))
-  const cacheKey = `${itemName}__${cleanQty}__${fallbackCategoryKey}`
-  if (homeAlignmentCache.has(cacheKey)) {
-    return homeAlignmentCache.get(cacheKey)
-  }
-
   try {
-    const res = await fetch(`${API_BASE_URL}/api/carbon/ai/align-item`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        item_name: itemName,
-        quantity: cleanQty,
-        fallback_category_key: fallbackCategoryKey
-      })
-    })
-    if (res.ok) {
-      const data = await res.json()
-      const kg = Number(data.total_kg_co2e ?? data.kg_co2e ?? 0)
-      homeAlignmentCache.set(cacheKey, kg)
-      return kg
-    }
+    await track.applyConstraints({ advanced: [{ torch: nextTorch }] })
+    flashOn.value = nextTorch
   } catch (err) {
-    console.warn('首頁同步碳排計算失敗：', err)
+    console.warn('切換手電筒失敗：', err)
   }
-  return 0
 }
 
-const computeSingleMealCarbonKg = async (meal) => {
-  if (!meal || typeof meal !== 'object') return 0
-  if (Number(meal.carbon_kg || 0) > 0) {
-    return Number(Number(meal.carbon_kg).toFixed(2))
+// 掃描成功提示音（可由喇叭按鈕關閉）
+const playBeep = () => {
+  if (!soundOn.value) return
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext
+    if (!Ctx) return
+    const ctx = new Ctx()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.frequency.value = 1200
+    gain.gain.value = 0.08
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.12)
+    osc.onended = () => ctx.close()
+  } catch {
+    // 忽略音效錯誤
   }
-  const ings = Array.isArray(meal.ingredients) ? meal.ingredients : []
-  if (ings.length === 0) return 0
-
-  const values = await Promise.all(
-    ings.map((ing) => {
-      const portion = Number(ing?.portion_amount || 0)
-      if (!ing?.ingredient_name || portion <= 0) return Promise.resolve(0)
-      const { queryName, queryQty } = buildIngredientQuery(
-        ing.ingredient_name,
-        portion,
-        ing.unit || 'g'
-      )
-      const cat = classifyCarbonCategory(ing.ingredient_name)
-      return fetchAlignedItemKg(queryName, queryQty, cat)
-    })
-  )
-
-  const sum = values.reduce((acc, v) => acc + Number(v || 0), 0)
-  return Number(sum.toFixed(2))
 }
 
-const refreshMealCarbonMap = async () => {
-  const safeMeals = Array.isArray(mealList.value) ? mealList.value : []
-  const nextMap = { ...mealCarbonMap.value }
-  await Promise.all(
-    safeMeals.map(async (meal) => {
-      const key = String(meal.record_id ?? meal.id ?? meal.meal_name)
-      nextMap[key] = await computeSingleMealCarbonKg(meal)
-    })
-  )
-  mealCarbonMap.value = nextMap
-}
+const getMealCarbonDisplay = (meal) => Number(meal?.carbon_kg || 0).toFixed(2)
 
-const getMealCarbonDisplay = (meal) => {
-  const key = String(meal?.record_id ?? meal?.id ?? meal?.meal_name ?? '')
-  const val = mealCarbonMap.value[key]
-  if (typeof val === 'number' && !Number.isNaN(val)) {
-    return val.toFixed(2)
-  }
-  return Number(meal?.carbon_kg || 0).toFixed(2)
-}
-
+// 首頁累計碳排：直接讀取後端碳帳本彙總（舊版每次重新對齊所有品項，會呼叫大量 API）
 const refreshTotalCarbonKg = async () => {
-  const tasks = []
-
-  const safeInvoices = Array.isArray(invoiceList.value) ? invoiceList.value : []
-  for (const inv of safeInvoices) {
-    if (!inv || typeof inv !== 'object') continue
-    const items = getSubstantiveItems(inv.items)
-    for (const it of items) {
-      const qty = Math.max(1, Number(it.quantity || 1))
-      const cat = classifyCarbonCategory(`${it.item_name || ''} ${inv.merchant_name || ''} ${inv.category_name || ''}`)
-      tasks.push(fetchAlignedItemKg(it.item_name, qty, cat))
-    }
+  try {
+    const result = await apiFetch('/api/ledger')
+    totalCarbonKg.value = Number(result?.data?.summary?.total_carbon_kg || 0)
+  } catch (err) {
+    console.warn('讀取累計碳排失敗：', err)
   }
-
-  const safeMeals = Array.isArray(mealList.value) ? mealList.value : []
-  for (const meal of safeMeals) {
-    if (!meal || typeof meal !== 'object') continue
-    const ings = Array.isArray(meal.ingredients) ? meal.ingredients : []
-    for (const ing of ings) {
-      const portion = Number(ing?.portion_amount || 0)
-      if (!ing?.ingredient_name || portion <= 0) continue
-      const { queryName, queryQty } = buildIngredientQuery(
-        ing.ingredient_name,
-        portion,
-        ing.unit || 'g'
-      )
-      const cat = classifyCarbonCategory(ing.ingredient_name)
-      tasks.push(fetchAlignedItemKg(queryName, queryQty, cat))
-    }
-  }
-
-  const values = await Promise.all(tasks)
-  const sum = values.reduce((acc, v) => acc + Number(v || 0), 0)
-  totalCarbonKg.value = Number(sum.toFixed(2))
 }
 
 watch(currentTab, async (newTab, oldTab) => {
   if (newTab === 'scan') {
     await startCameraScanner()
-  } else {
-    if (oldTab === 'scan') {
-      await stopCameraScanner()
-    }
-    if (newTab === 'invoices' || newTab === 'home') {
-      await syncInvoicesFromCloud()
-    }
-    if (newTab === 'meals' || newTab === 'home') {
-      await syncMealsFromCloud()
-    }
-    if (newTab === 'home') {
-      await refreshTotalCarbonKg()
-    }
+    return
   }
+  if (oldTab === 'scan') {
+    await stopCameraScanner()
+  }
+  if (newTab === 'invoices') await syncInvoicesFromCloud()
+  if (newTab === 'meals') await syncMealsFromCloud()
+  if (newTab === 'home') await Promise.all([refreshTotalCarbonKg(), loadNotifications()])
 })
 
 onMounted(async () => {
   loadUserSession()
-  await Promise.all([syncInvoicesFromCloud(), syncMealsFromCloud()])
-  await refreshTotalCarbonKg()
+  await Promise.all([syncInvoicesFromCloud(), syncMealsFromCloud(), refreshTotalCarbonKg(), loadNotifications()])
   if (currentTab.value === 'scan') {
     startCameraScanner()
   }
@@ -2407,25 +2304,22 @@ const openManualTab = () => {
   if (currentTab.value !== 'manual') {
     previousTabBeforeManual.value = currentTab.value
   }
+  if (!tradEditorForm.value.purchase_date) tradEditorForm.value.purchase_date = todayIso()
+  if (!(tradEditorForm.value.items || []).length) addTradItemRow()
   currentTab.value = 'manual'
 }
 
 const deleteInvoice = async (targetId) => {
-  if (userPhone.value && targetId) {
-    try {
-      const url = `${API_BASE_URL}/api/invoices/${encodeURIComponent(
-        targetId
-      )}?phone=${encodeURIComponent(userPhone.value)}`
-      await fetch(url, { method: 'DELETE' })
-    } catch (err) {
-      console.warn('刪除雲端發票失敗：', err)
-    }
+  if (!targetId || !confirm('確定要刪除這張發票嗎？')) return
+  try {
+    await apiFetch(`/api/invoices/${encodeURIComponent(targetId)}`, { method: 'DELETE' })
+  } catch (err) {
+    alert(`刪除失敗：${err.message}`)
+    return
   }
-  invoiceList.value = (invoiceList.value || []).filter(item => item?.id !== targetId)
+  invoiceList.value = (invoiceList.value || []).filter((item) => item?.id !== targetId)
+  if (selectedInvoiceDetail.value?.id === targetId) selectedInvoiceDetail.value = null
   await refreshTotalCarbonKg()
-  if (selectedInvoiceDetail.value && selectedInvoiceDetail.value.id === targetId) {
-    selectedInvoiceDetail.value = null
-  }
 }
 
 const sourceFilterLabel = computed(() => {
@@ -2436,32 +2330,32 @@ const sourceFilterLabel = computed(() => {
 
 const filteredInvoices = computed(() => {
   const base = Array.isArray(invoiceList.value) ? invoiceList.value : []
-  let list = base.filter((i) => i && typeof i === 'object')
+  const activePeriod = periods[currentPeriodIndex.value]
+  // 舊版只顯示期別文字但沒有依期別篩選，「本期消費總金額」實際上是全部發票
+  let list = base.filter((i) => i && typeof i === 'object' && formatRocPeriodBadge(i.purchase_date) === activePeriod)
 
   if (sourceFilter.value === 'electronic') {
-    list = list.filter(i => i.source_type !== 'traditional')
+    list = list.filter((i) => i.source_type !== 'traditional')
   } else if (sourceFilter.value === 'traditional') {
-    list = list.filter(i => i.source_type === 'traditional')
+    list = list.filter((i) => i.source_type === 'traditional')
   }
 
   if (searchKeyword.value.trim()) {
     const kw = searchKeyword.value.trim().toLowerCase()
     list = list.filter(
-      i =>
+      (i) =>
         (i.invoice_number || '').toLowerCase().includes(kw) ||
         (i.merchant_name || '').toLowerCase().includes(kw) ||
         (i.summary_title || '').toLowerCase().includes(kw) ||
-        (Array.isArray(i.items) && i.items.some(it => (it?.item_name || '').toLowerCase().includes(kw)))
+        (Array.isArray(i.items) && i.items.some((it) => (it?.item_name || '').toLowerCase().includes(kw)))
     )
   }
 
-  list.sort((a, b) => {
-    const dateA = String(a.purchase_date || '').replaceAll('/', '').replaceAll('-', '')
-    const dateB = String(b.purchase_date || '').replaceAll('/', '').replaceAll('-', '')
+  return [...list].sort((a, b) => {
+    const dateA = String(a.purchase_date || '').replace(/\D/g, '')
+    const dateB = String(b.purchase_date || '').replace(/\D/g, '')
     return sortDesc.value ? dateB.localeCompare(dateA) : dateA.localeCompare(dateB)
   })
-
-  return list
 })
 
 const filteredTotalAmount = computed(() => {
@@ -2591,75 +2485,287 @@ const resolveInvoiceRecord = (inputMeta = {}, backendData = {}) => {
   }
 }
 
+// 掃描電子發票：上傳發票資料 → 後端解析／語意對齊／計算碳排 → 顯示結果
 const processInvoiceLookup = async (inputMeta, rawPayload, sourceType = 'qr') => {
+  if (isExtracting.value) return
   isExtracting.value = true
   scanError.value = false
-  if (!userPhone.value) {
-    loadUserSession()
-  }
-  const phoneToUse = userPhone.value || localStorage.getItem('user_phone') || ''
 
-  let backendData = {}
   try {
-    const res = await fetch(`${API_BASE_URL}/api/invoices/extract`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        phone: phoneToUse,
-        invoice_type: 'electronic',
-        source_type: sourceType,
-        qr_raw_data: rawPayload
-      })
-    })
-    if (res.ok) {
-      const result = await res.json()
-      backendData = result?.data || {}
-    }
-  } catch (err) {
-    console.warn('後端未回應，改用前端 QR 解析：', err)
-  } finally {
-    let record = resolveInvoiceRecord(inputMeta, backendData)
-
     const alreadyExists = (invoiceList.value || []).some(
-      inv => inv?.invoice_number === record.invoice_number
+      (inv) => inv?.invoice_number === String(inputMeta.invoiceNumber || '').toUpperCase()
     )
     if (alreadyExists) {
-      duplicateAlertMsg.value = '發票已存在'
-      setTimeout(() => {
-        duplicateAlertMsg.value = ''
-      }, 2200)
-      isExtracting.value = false
+      showDuplicateToast()
       return
     }
 
-    record = await saveInvoiceToCloud(record, sourceType)
+    // 後端解析失敗（例如 QR 字串不完整）時仍以前端解析結果建檔
+    let backendData = {}
+    try {
+      const result = await apiFetch('/api/invoices/extract', {
+        method: 'POST',
+        body: { invoice_type: 'electronic', source_type: sourceType, qr_raw_data: rawPayload }
+      })
+      backendData = result?.data || {}
+      if (backendData.store_name) backendData.merchant_name = backendData.store_name
+    } catch (err) {
+      console.warn('後端解析失敗，改用前端 QR 解析結果：', err.message)
+    }
 
-    lastExtractedInvoice.value = record
-    invoiceList.value.unshift(record)
-    await refreshTotalCarbonKg()
+    const record = resolveInvoiceRecord(inputMeta, backendData)
+    playBeep()
+    // 掃描結果 UI：先預覽語意對齊與碳排，由使用者確認（或修正）後才寫入資料庫
+    await openScanConfirm(record, sourceType)
+  } catch (err) {
+    scanError.value = true
+    cameraStatusMsg.value = `發票解析失敗：${err?.message || '請稍後再試'}`
+  } finally {
     isExtracting.value = false
+  }
+}
 
-    successToastMsg.value = `已擷取 ${record.invoice_number}`
+// ---- 掃描結果確認（顯示掃描結果()、修正()、確認儲存()、取消()） ----
+const scanConfirm = ref(null)
+const scanConfirmBusy = ref(false)
+const scanConfirmError = ref('')
+let scanConfirmMeta = null
+
+const buildInvoiceBody = (record, sourceType) => ({
+  invoice_number: record.invoice_number || null,
+  purchase_date: String(normalizeDateOnly(record.purchase_date)).replaceAll('/', '-'),
+  random_code: record.random_code || null,
+  seller_tax_id: record.seller_tax_id || null,
+  store_name: record.store_name || null,
+  category_name: record.category_name || null,
+  total_amount: Number(record.total_amount || 0),
+  source_type: sourceType,
+  items: (Array.isArray(record.items) ? record.items : []).map((it) => {
+    const quantity = Number(it.quantity || 1)
+    const unitPrice = Number(it.unit_price || 0)
+    return {
+      item_name: String(it.item_name || '').trim(),
+      quantity,
+      unit_price: unitPrice,
+      amount: it.amount !== undefined && it.amount !== null ? Number(it.amount) : quantity * unitPrice
+    }
+  })
+})
+
+const applyPreview = (data) => {
+  scanConfirm.value = {
+    ...scanConfirm.value,
+    is_duplicate: Boolean(data.is_duplicate),
+    carbon_kg: Number(data.carbon_kg || 0),
+    total_amount: Number(data.total_amount || 0),
+    store_name: data.store_name || scanConfirm.value?.store_name,
+    category_name: data.category_name || scanConfirm.value?.category_name,
+    items: (data.items || []).map((it) => ({ ...it }))
+  }
+}
+
+const openScanConfirm = async (record, sourceType) => {
+  scanConfirmMeta = { record, sourceType }
+  scanConfirmError.value = ''
+  const res = await apiFetch('/api/invoices/preview', { method: 'POST', body: buildInvoiceBody(record, sourceType) })
+  scanConfirm.value = {
+    invoice_number: record.invoice_number,
+    purchase_date: String(normalizeDateOnly(record.purchase_date)).replaceAll('/', '-'),
+    store_name: record.store_name,
+    category_name: record.category_name
+  }
+  applyPreview(res.data)
+}
+
+const editedScanRecord = () => {
+  const c = scanConfirm.value
+  return {
+    ...scanConfirmMeta.record,
+    invoice_number: String(c.invoice_number || '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+    purchase_date: c.purchase_date,
+    total_amount: 0, // 由明細重新加總
+    items: (c.items || [])
+      .filter((it) => String(it.item_name || '').trim())
+      .map((it) => ({
+        item_name: it.item_name,
+        quantity: Number(it.quantity || 1),
+        unit_price: Number(it.unit_price || 0),
+        amount: Number(it.quantity || 1) * Number(it.unit_price || 0)
+      }))
+  }
+}
+
+const validateScanEdit = (rec) => {
+  if (!/^[A-Z]{2}\d{8}$/.test(rec.invoice_number)) return '發票號碼需為 2 碼英文＋8 碼數字'
+  if (!rec.purchase_date || rec.purchase_date > todayIso()) return '開立日期不得空白或晚於今日'
+  if (rec.items.some((it) => !(it.quantity > 0))) return '數量需大於 0'
+  return ''
+}
+
+const recalcScanConfirm = async () => {
+  const rec = editedScanRecord()
+  scanConfirmError.value = validateScanEdit(rec)
+  if (scanConfirmError.value) return
+  scanConfirmBusy.value = true
+  try {
+    const res = await apiFetch('/api/invoices/preview', {
+      method: 'POST',
+      body: buildInvoiceBody(rec, scanConfirmMeta.sourceType)
+    })
+    scanConfirm.value.invoice_number = rec.invoice_number
+    applyPreview(res.data)
+  } catch (err) {
+    scanConfirmError.value = err.message
+  } finally {
+    scanConfirmBusy.value = false
+  }
+}
+
+const cancelScanConfirm = () => {
+  scanConfirm.value = null
+  scanConfirmMeta = null
+  scanConfirmError.value = ''
+}
+
+const confirmScanSave = async () => {
+  const rec = editedScanRecord()
+  scanConfirmError.value = validateScanEdit(rec)
+  if (scanConfirmError.value) return
+  scanConfirmBusy.value = true
+  try {
+    const saved = await saveInvoiceToCloud(rec, scanConfirmMeta.sourceType)
+    lastExtractedInvoice.value = saved
+    invoiceList.value.unshift(saved)
+    cancelScanConfirm()
+    successToastMsg.value = `已儲存 ${saved.invoice_number}，碳排 ${Number(saved.carbon_kg || 0).toFixed(2)} kg`
     setTimeout(() => {
       successToastMsg.value = ''
-    }, 2000)
+    }, 2200)
+    refreshTotalCarbonKg()
+    if (!continuousScan.value) {
+      await stopCameraScanner()
+      currentPeriodIndex.value = Math.max(0, periods.indexOf(formatRocPeriodBadge(saved.purchase_date)))
+      currentTab.value = 'invoices'
+    }
+  } catch (err) {
+    if (err?.status === 409) {
+      scanConfirm.value.is_duplicate = true
+      scanConfirmError.value = '此發票已登錄過'
+    } else {
+      scanConfirmError.value = `儲存失敗：${err?.message || '請稍後再試'}`
+    }
+  } finally {
+    scanConfirmBusy.value = false
   }
+}
+
+const showDuplicateToast = () => {
+  duplicateAlertMsg.value = '發票已存在'
+  setTimeout(() => {
+    duplicateAlertMsg.value = ''
+  }, 2200)
 }
 
 const handleLogout = async () => {
   if (confirm('確定要登出系統嗎？')) {
     await stopCameraScanner()
-    localStorage.removeItem('user_nickname')
-    localStorage.removeItem('user_phone')
-    localStorage.removeItem('user_barcode')
-    localStorage.removeItem('carbon_user')
-    localStorage.removeItem('user')
+    session.clear()
     router.push('/login')
   }
 }
 </script>
 
 <style scoped>
+.bell-btn {
+  position: relative;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(215, 204, 200, 0.3);
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  font-size: 1.1rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.bell-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+.notify-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.notify-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.notify-item {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 0.7rem 0.85rem;
+  cursor: pointer;
+  background: #fff;
+}
+
+.notify-item.unread {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.notify-item p {
+  margin: 0.3rem 0 0;
+  font-size: 0.85rem;
+  color: #374151;
+  line-height: 1.5;
+}
+
+.notify-title {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+  color: #111827;
+  font-size: 0.92rem;
+}
+
+.notify-title small {
+  color: #9ca3af;
+  font-weight: 400;
+}
+
+.item-carbon-note {
+  display: block;
+  font-size: 0.72rem;
+  color: #047857;
+  margin-top: 0.15rem;
+  font-weight: 400;
+}
+
+.item-carbon-note.is-est {
+  color: #b45309;
+}
+
+.carbon-total-bar {
+  margin-top: 0.4rem;
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+}
+
 .dashboard-container {
   min-height: 100vh;
   background-color: #064e3b;
@@ -4385,5 +4491,131 @@ input:checked + .slider:before { transform: translateX(20px); }
 
 .nav-item.active {
   color: #ffeb3b;
+}
+/* ---- 手動輸入消費明細 ---- */
+.official-mini-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: #6b7280;
+  font-weight: 600;
+}
+
+.official-item-subtotal {
+  text-align: right;
+  font-size: 0.8rem;
+  color: #065f46;
+  font-weight: 700;
+  margin-top: 0.35rem;
+}
+
+.official-manual-total {
+  text-align: right;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #111827;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.official-optional-box {
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  padding: 0.6rem 0.8rem;
+  margin-bottom: 0.9rem;
+  background: #f8fafc;
+}
+
+.official-optional-box summary {
+  cursor: pointer;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #374151;
+}
+
+.official-optional-box .official-field {
+  margin-top: 0.7rem;
+}
+
+/* ---- 掃描結果確認 ---- */
+.scan-confirm-modal {
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.scan-confirm-title {
+  margin: 0 0 0.6rem;
+  font-size: 1.1rem;
+  color: #064e3b;
+}
+
+.scan-confirm-dup {
+  color: #b91c1c;
+  font-size: 0.85rem;
+  font-weight: 700;
+  margin: 0.3rem 0;
+}
+
+.scan-confirm-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.6rem;
+}
+
+.scan-confirm-grid label,
+.scan-item-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.76rem;
+  color: #6b7280;
+  font-weight: 600;
+}
+
+.scan-confirm-store {
+  font-size: 0.82rem;
+  color: #4b5563;
+  margin: 0.5rem 0;
+}
+
+.scan-confirm-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 0.6rem;
+}
+
+.scan-confirm-item {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.scan-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.secondary-action-btn {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1.5px solid #10b981;
+  padding: 0.75rem 1.2rem;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.primary-action-btn:disabled,
+.secondary-action-btn:disabled,
+.delete-modal-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 </style>

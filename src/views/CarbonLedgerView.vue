@@ -52,13 +52,13 @@
         <div class="kpi-card">
           <span class="kpi-label">相當於家庭用電</span>
           <strong class="kpi-value elec-val">{{ equivalentElectricityKwh }} <small>度</small></strong>
-          <span class="kpi-sub">依經濟部電力排碳係數 {{ ELECTRICITY_FACTOR }} 換算</span>
+          <span class="kpi-sub">依經濟部能源署電力排碳係數 {{ ELECTRICITY_FACTOR }} kg CO₂e/度 換算</span>
         </div>
 
         <div class="kpi-card">
           <span class="kpi-label">高碳排 / 低碳排</span>
           <strong class="kpi-value alert-val">{{ highCarbonItemCount }} <small>項</small></strong>
-          <span class="kpi-sub">低碳排品項：{{ lowCarbonItemCount }} 項</span>
+          <span class="kpi-sub">單項 ≥ {{ summary.high_carbon_threshold_kg ?? 0.5 }} kg 為高碳排；低碳排 {{ lowCarbonItemCount }} 項</span>
         </div>
       </section>
 
@@ -185,7 +185,7 @@
             <h3>🧾 碳排明細與 AI 語意對齊依據</h3>
             <label class="only-est-toggle">
               <input type="checkbox" v-model="onlyLowConfidence" />
-              <span>僅看估算品項 (&lt;0.75)</span>
+              <span>僅看估算品項 (&lt;{{ CONFIDENCE_THRESHOLD }})</span>
             </label>
           </div>
 
@@ -218,6 +218,7 @@
                     <span
                       class="conf-badge"
                       :class="isRowEstimated(row) ? 'is-estimated' : 'is-verified'"
+                      :title="row.audit_status === 'corrected' ? '已由管理者校正' : row.audit_status === 'pending' ? '估算值，已計入碳帳本' : ''"
                     >
                       {{ Number(row.confidence || 0).toFixed(2) }}
                       <template v-if="isRowEstimated(row)"> 估算</template>
@@ -227,15 +228,15 @@
               </tbody>
             </table>
           </div>
-          <p class="table-hint">💡 點擊任一列可檢視係數來源說明，或手動校正標準分類</p>
+          <p class="table-hint">💡 點擊任一列可查看該品項的係數來源說明</p>
         </section>
       </template>
     </main>
 
-    <!-- 係數來源與手動校正彈窗 -->
+    <!-- 係數來源說明彈窗（查詢係數來源()；一般民眾僅能查看，校正由管理者審核） -->
     <div v-if="selectedDetailRow" class="modal-overlay" @click.self="selectedDetailRow = null">
       <div class="modal-card">
-        <h4>🔍 碳排推估依據與手動校正</h4>
+        <h4>🔍 係數來源說明</h4>
 
         <div class="info-box">
           <p><strong>原始品名：</strong>{{ selectedDetailRow.raw_name }}（計算基數：{{ selectedDetailRow.effective_quantity }} {{ selectedDetailRow.declared_unit }}）</p>
@@ -245,35 +246,23 @@
           <p>
             <strong>信心分數：</strong>{{ Number(selectedDetailRow.confidence || 0).toFixed(2) }}
             <span v-if="isRowEstimated(selectedDetailRow)" class="warn-tag">
-              （低於 0.75 或屬估算品項，建議核對或手動校正）
+              （低於 {{ CONFIDENCE_THRESHOLD }} 或屬估算品項）
             </span>
           </p>
           <p><strong>係數來源：</strong>{{ selectedDetailRow.factor_source }}</p>
           <p v-if="selectedDetailRow.basis"><strong>計算依據：</strong>{{ selectedDetailRow.basis }}</p>
         </div>
 
-        <div class="correct-box">
-          <label for="correction-select">手動校正標準碳係數類別：</label>
-          <select
-            id="correction-select"
-            v-model="selectedCorrectionKey"
-            class="select-control"
-          >
-            <option
-              v-for="opt in factorOptions"
-              :key="opt.factor_code"
-              :value="opt.factor_code"
-            >
-              {{ opt.factor_name }}（{{ opt.unit_factor }} kg CO₂e / {{ opt.declared_unit }} · {{ opt.category }}）
-            </option>
-          </select>
+        <div class="review-note" :class="{ warn: isRowEstimated(selectedDetailRow) }">
+          <template v-if="selectedDetailRow.audit_status === 'corrected'">✅ 此筆已由管理者審核校正</template>
+          <template v-else-if="selectedDetailRow.audit_status === 'pending'">
+            ℹ️ 此筆為估算或低信心品項，估算值已計入碳帳本；若管理者日後校正係數，碳排會自動更新
+          </template>
+          <template v-else>此筆已由標準碳排放係數庫自動對齊</template>
         </div>
 
         <div class="modal-actions">
-          <button class="cancel-btn" @click="selectedDetailRow = null">關閉</button>
-          <button class="primary-btn" :disabled="isCorrecting" @click="applyManualCorrection">
-            {{ isCorrecting ? '校正中...' : '確認校正' }}
-          </button>
+          <button class="primary-btn" @click="selectedDetailRow = null">關閉</button>
         </div>
       </div>
     </div>
@@ -281,79 +270,38 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { apiFetch, toIsoDate } from '../api'
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || 'https://carbon-backend-production-fcf9bbe5.up.railway.app'
-).replace(/\/+$/, '')
-
-const ELECTRICITY_FACTOR = 0.495
-const CONFIDENCE_THRESHOLD = 0.75
-const HIGH_CARBON_ITEM_THRESHOLD_KG = 1.0
-
-const FALLBACK_FACTOR_OPTIONS = [
-  {
-    factor_name: '一般綜合消費（類別平均）',
-    factor_code: 'CFP-GEN-001',
-    category: '日用品',
-    category_key: 'living',
-    unit_factor: 0.75,
-    declared_unit: '件',
-    hidden_ratio: 0.3,
-    source: '系統類別平均備援係數（估算）'
-  }
-]
+// 碳帳本資料一律由後端「碳排推估紀錄」彙整（GET /api/ledger、/api/ledger/details）。
+// 舊版每次開啟頁面都把所有發票品項重新送去語意對齊，且餐點資料讀自瀏覽器 localStorage。
 
 const rangeMode = ref('month')
 const startDate = ref('')
 const endDate = ref('')
 const rangeErrorMsg = ref('')
 const isLoading = ref(false)
-const isCorrecting = ref(false)
 const onlyLowConfidence = ref(false)
 const trendView = ref('weekly')
 
-const factorOptions = ref(FALLBACK_FACTOR_OPTIONS)
-const defaultHiddenRatio = ref(0.3)
-const allCarbonRecords = ref([])
+const summary = ref({})
+const categoryBreakdownRaw = ref([])
+const weeklyRaw = ref([])
+const dailySeries = ref([])
+const detailRows = ref([])
 const selectedDetailRow = ref(null)
-const selectedCorrectionKey = ref(FALLBACK_FACTOR_OPTIONS[0].factor_code)
 
-const alignmentCache = new Map()
+const ELECTRICITY_FACTOR = computed(() => Number(summary.value.electricity_factor || 0.471))
+const CONFIDENCE_THRESHOLD = computed(() => Number(summary.value.confidence_threshold || 0.75))
 
 const isRowEstimated = (row) => {
   if (!row) return false
-  return Number(row.confidence ?? 0) < CONFIDENCE_THRESHOLD || Boolean(row.is_estimated)
-}
-
-const isRowHighCarbon = (row) => {
-  const kg = Number(row?.carbon_kg || 0)
-  const name = String(row?.raw_name || '')
-  return kg >= HIGH_CARBON_ITEM_THRESHOLD_KG || /牛|羊|瓶裝水|瓶裝茶|含糖飲/.test(name)
-}
-
-watch(selectedDetailRow, (row) => {
-  if (row) {
-    const matchedByCode = factorOptions.value.find((o) => o.factor_code === row.factor_code)
-    const matchedByName = factorOptions.value.find((o) => o.factor_name === row.standard_name)
-    const target = matchedByCode || matchedByName || factorOptions.value[0]
-    selectedCorrectionKey.value = target ? target.factor_code : ''
-  }
-})
-
-const formatIsoDate = (d) => {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+  return Boolean(row.is_estimated) || Number(row.confidence ?? 0) < CONFIDENCE_THRESHOLD.value
 }
 
 const parseIsoDateLocal = (dateStr) => {
-  const parts = String(dateStr || '').split('-')
-  if (parts.length !== 3) return null
-  const [y, m, d] = parts.map(Number)
-  if (!y || !m || !d) return null
-  return new Date(y, m - 1, d)
+  const [y, m, d] = String(dateStr || '').split('-').map(Number)
+  return y && m && d ? new Date(y, m - 1, d) : null
 }
 
 const switchRangeMode = (mode) => {
@@ -363,15 +311,17 @@ const switchRangeMode = (mode) => {
   if (mode === 'week') {
     const start = new Date(now)
     start.setDate(now.getDate() - 6)
-    startDate.value = formatIsoDate(start)
-    endDate.value = formatIsoDate(now)
+    startDate.value = toIsoDate(start)
+    endDate.value = toIsoDate(now)
+    loadAll()
   } else if (mode === 'month') {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1)
-    startDate.value = formatIsoDate(start)
-    endDate.value = formatIsoDate(now)
+    startDate.value = toIsoDate(new Date(now.getFullYear(), now.getMonth(), 1))
+    endDate.value = toIsoDate(now)
+    loadAll()
   }
 }
 
+// 時間查詢控制物件：檢核時間區間()（表 4-1-1-1-3-2-1）
 const applyDateFilter = () => {
   rangeErrorMsg.value = ''
   if (!startDate.value || !endDate.value) {
@@ -379,368 +329,79 @@ const applyDateFilter = () => {
     return
   }
   if (endDate.value < startDate.value) {
+    // 舊版只顯示錯誤但仍以全部資料呈現，這裡直接停止查詢
     rangeErrorMsg.value = '結束日期不可早於起始日期'
+    return
   }
+  loadAll()
 }
 
-const normalizeDateDash = (str) => {
-  return String(str || '').trim().replaceAll('/', '-').slice(0, 10)
-}
+const SOURCE_LABEL = { invoice: '發票', meal: '餐點' }
 
-const cleanItemQueryText = (text = '') => {
-  return String(text || '')
-    .replace(/\u3000/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
+const toRow = (r) => ({
+  uid: `rec-${r.record_id}`,
+  record_id: r.record_id,
+  date: r.date,
+  source_badge: SOURCE_LABEL[r.source_kind] || r.source_kind,
+  raw_name: r.raw_item_name,
+  effective_quantity: r.effective_units,
+  category: r.display_category,
+  standard_name: r.standard_name,
+  factor_code: r.factor_code,
+  unit_factor: r.unit_factor,
+  carbon_kg: r.total_carbon,
+  hidden_carbon_cost_kg: r.hidden_carbon,
+  declared_unit: r.declared_unit || '件',
+  confidence: r.confidence,
+  is_estimated: r.is_estimated,
+  audit_status: r.audit_status,
+  factor_source: r.factor_source,
+  basis: r.basis
+})
 
-const isDiscountOrInvalidItem = (item) => {
-  const name = String(item?.item_name || '').trim()
-  const amt = Number(item?.amount || 0)
-  if (!name || amt <= 0) return true
-  if (item?.is_substantive === false) return true
-  return /折扣|折讓|折抵|特價|調整|滿額贈|點數折/.test(name)
-}
-
-const resolveFallbackCategoryKey = (text = '', defaultKey = 'living') => {
-  const s = String(text || '').toLowerCase()
-  if (/茶|咖啡|拿鐵|奶茶|綠豆沙|可可|飲料|飲品|果汁|汽水|水|豆漿/.test(s)) {
-    return 'beverage'
-  }
-  if (/筆電|手機|耳機|滑鼠|鍵盤|螢幕|充電器|3c|電子|平板|相機/.test(s)) {
-    return 'electronics'
-  }
-  if (/捷運|公車|高鐵|火車|客運|加油|停車|uber|計程車|交通|票/.test(s)) {
-    return 'transport'
-  }
-  if (/便當|餐|飯|麵|肉|蛋|菜|蔬|果|餅乾|麵包|零食|滷味|火鍋|食品|飲料|泡麵|杯麵/.test(s)) {
-    return 'food'
-  }
-  return defaultKey
-}
-
-const normalizeDisplayCategory = (rawCat = '', fallbackKey = 'living') => {
-  const s = String(rawCat || '').trim().toLowerCase()
-  if (s.includes('食品') || s.includes('飲料') || s.includes('餐飲') || s === 'food' || s === 'beverage') {
-    return '食品飲料'
-  }
-  if (s.includes('包裝') || s.includes('耗材') || s === 'packaging') {
-    return '包裝耗材'
-  }
-  if (s.includes('日用') || s.includes('生活') || s.includes('交通') || s.includes('電子') || s === 'living') {
-    return '日用品'
-  }
-  return fallbackKey === 'food' || fallbackKey === 'beverage' ? '食品飲料' : '日用品'
-}
-
-const loadFactorOptions = async () => {
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/carbon/factors`)
-    if (!res.ok) return
-    const data = await res.json()
-
-    if (data?.carbon_split?.hidden_ratio !== undefined) {
-      const hRatio = Number(data.carbon_split.hidden_ratio)
-      if (!Number.isNaN(hRatio) && hRatio >= 0 && hRatio <= 1) {
-        defaultHiddenRatio.value = hRatio
-      }
-    }
-
-    if (Array.isArray(data?.factors) && data.factors.length > 0) {
-      factorOptions.value = data.factors.map((f) => {
-        const kg = Number(f.kg_co2e || 0)
-        const hiddenKg = Number(f.hidden_supply_kg_co2e ?? kg * defaultHiddenRatio.value)
-        return {
-          factor_name: f.factor_name,
-          factor_code: f.factor_code,
-          category: f.category_label || '日用品',
-          category_key: f.category_key || 'living',
-          unit_factor: kg,
-          declared_unit: f.declared_unit || '件',
-          hidden_ratio: kg > 0 ? hiddenKg / kg : defaultHiddenRatio.value,
-          source: f.source || '環境部產品碳足跡係數庫（MOENV CFP_P_02）'
-        }
-      })
-    }
-  } catch (err) {
-    console.warn('載入後端碳係數清單失敗，使用備援選項：', err)
-  }
-}
-
-const requestItemAlignment = async ({ itemName, quantity = 1, fallbackCategoryKey = 'food' }) => {
-  const normalizedName = cleanItemQueryText(itemName)
-  const cleanQty = Math.max(0.01, Number(quantity || 1))
-  const cacheKey = `${normalizedName}__${cleanQty}__${fallbackCategoryKey}`
-  if (alignmentCache.has(cacheKey)) {
-    return alignmentCache.get(cacheKey)
-  }
-
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/carbon/ai/align-item`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        item_name: normalizedName,
-        quantity: cleanQty,
-        fallback_category_key: fallbackCategoryKey
-      })
-    })
-
-    if (res.ok) {
-      const data = await res.json()
-      const totalKg = Number(data.total_kg_co2e ?? data.kg_co2e ?? 0)
-      const unitFactor = Number(
-        data.unit_kg_co2e ?? data.kg_co2e ?? (cleanQty > 0 ? totalKg / cleanQty : 0)
-      )
-      const hiddenKg = Number(data.hidden_carbon_cost_kg ?? totalKg * defaultHiddenRatio.value)
-      const confidence = Number(data.confidence ?? 0)
-      const standardName = data.factor_name || data.standard_name || '一般綜合消費（類別平均）'
-      const factorCode = data.factor_code || null
-      const category = normalizeDisplayCategory(
-        data.category_label || data.category || '',
-        fallbackCategoryKey
-      )
-      const sourceText =
-        data.factor_source ||
-        data.source ||
-        (factorCode
-          ? `環境部產品碳足跡係數庫（${factorCode}）`
-          : '後端語意對齊／類別平均係數')
-
-      const mapped = {
-        standard_name: standardName,
-        factor_code: factorCode,
-        category,
-        unit_factor: Number(unitFactor.toFixed(4)),
-        carbon_kg: Number(totalKg.toFixed(4)),
-        hidden_carbon_cost_kg: Number(hiddenKg.toFixed(4)),
-        declared_unit: data.declared_unit || '件',
-        confidence,
-        is_estimated: Boolean(data.is_estimated) || confidence < CONFIDENCE_THRESHOLD,
-        factor_source: sourceText,
-        basis: data.basis || ''
-      }
-
-      alignmentCache.set(cacheKey, mapped)
-      return mapped
-    }
-  } catch (err) {
-    console.warn('呼叫 /api/carbon/ai/align-item 失敗：', err)
-  }
-
-  const fallbackFactor = 0.75
-  const fallbackTotal = Number((cleanQty * fallbackFactor).toFixed(4))
-  const fallbackResult = {
-    standard_name: '一般綜合消費（類別平均）',
-    factor_code: 'CFP-GEN-001',
-    category: normalizeDisplayCategory('', fallbackCategoryKey),
-    unit_factor: fallbackFactor,
-    carbon_kg: fallbackTotal,
-    hidden_carbon_cost_kg: Number((fallbackTotal * defaultHiddenRatio.value).toFixed(4)),
-    declared_unit: '件',
-    confidence: 0.5,
-    is_estimated: true,
-    factor_source: '前端備援估算（後端暫時無法連線）',
-    basis: '後端無法連線，採前端類別平均備援係數估算'
-  }
-  alignmentCache.set(cacheKey, fallbackResult)
-  return fallbackResult
-}
-
-const buildIngredientQuery = (name, portion, unit) => {
-  const cleanName = cleanItemQueryText(name)
-  const u = String(unit || '').trim()
-  const uLower = u.toLowerCase()
-  const p = Number(portion || 0)
-
-  if (/蛋/.test(cleanName) && (u === '顆' || u === '個' || u === '份' || !u)) {
-    return { queryName: `${cleanName} ${p}顆`, queryQty: Math.max(0.01, p) }
-  }
-  if (u === '公克' || u.includes('公克') || uLower === 'g' || uLower.includes('(g)')) {
-    return { queryName: `${cleanName} ${p}g`, queryQty: 1 }
-  }
-  if (u === '公斤' || u.includes('公斤') || uLower === 'kg' || uLower.includes('(kg)')) {
-    return { queryName: `${cleanName} ${p * 1000}g`, queryQty: 1 }
-  }
-  if (u === '毫升' || u.includes('毫升') || uLower === 'ml' || uLower.includes('(ml)')) {
-    return { queryName: `${cleanName} ${p}ml`, queryQty: 1 }
-  }
-  return { queryName: cleanName, queryQty: Math.max(0.01, p) }
-}
-
-const loadCarbonData = async () => {
+const loadAll = async () => {
   isLoading.value = true
-  const phone = (localStorage.getItem('user_phone') || '').trim()
-  const alignmentTasks = []
-
-  let invoices = []
-  if (phone) {
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/invoices?phone=${encodeURIComponent(phone)}`)
-      if (res.ok) {
-        const result = await res.json()
-        if (result?.status === 'success' && Array.isArray(result.data)) {
-          invoices = result.data
-        }
-      }
-    } catch (err) {
-      console.warn('讀取發票清單失敗：', err)
-    }
-  }
-
-  invoices.forEach((inv, invIdx) => {
-    const dateDash = normalizeDateDash(inv.purchase_date)
-    const items = Array.isArray(inv.items) ? inv.items : []
-    items.forEach((it, itemIdx) => {
-      if (isDiscountOrInvalidItem(it)) return
-      const qty = Math.max(1, Number(it.quantity || 1))
-      const cleanedName = cleanItemQueryText(it.item_name)
-      const fallbackCatKey = resolveFallbackCategoryKey(
-        `${cleanedName} ${inv.merchant_name || ''} ${inv.category_name || ''}`,
-        'living'
-      )
-
-      alignmentTasks.push(
-        requestItemAlignment({
-          itemName: cleanedName,
-          quantity: qty,
-          fallbackCategoryKey: fallbackCatKey
-        }).then((aligned) => ({
-          uid: `inv-${inv.id || invIdx}-${itemIdx}`,
-          date: dateDash,
-          source_badge: inv.invoice_number ? `發票(${inv.invoice_number})` : '發票',
-          raw_name: cleanedName,
-          effective_quantity: qty,
-          category: aligned.category,
-          standard_name: aligned.standard_name,
-          factor_code: aligned.factor_code,
-          unit_factor: aligned.unit_factor,
-          carbon_kg: aligned.carbon_kg,
-          hidden_carbon_cost_kg: aligned.hidden_carbon_cost_kg,
-          declared_unit: aligned.declared_unit,
-          confidence: aligned.confidence,
-          is_estimated: aligned.is_estimated,
-          factor_source: aligned.factor_source,
-          basis: aligned.basis
-        }))
-      )
-    })
-  })
-
+  rangeErrorMsg.value = ''
+  const query = { start_date: startDate.value, end_date: endDate.value }
   try {
-    const rawMeals = localStorage.getItem(`carbon_meal_records_${phone || 'guest'}`)
-    const meals = rawMeals ? JSON.parse(rawMeals) : []
-    if (Array.isArray(meals)) {
-      meals.forEach((meal, mIdx) => {
-        const dateDash = normalizeDateDash(meal.created_date)
-        const ings = Array.isArray(meal.ingredients) ? meal.ingredients : []
-        ings.forEach((ing, iIdx) => {
-          const portion = Number(ing.portion_amount || 0)
-          const cleanedIngName = cleanItemQueryText(ing.ingredient_name)
-          if (!cleanedIngName || portion <= 0) return
-
-          const unitLabel = ing.unit || 'g'
-          const { queryName, queryQty } = buildIngredientQuery(
-            cleanedIngName,
-            portion,
-            unitLabel
-          )
-          const fallbackCatKey = resolveFallbackCategoryKey(cleanedIngName, 'food')
-
-          alignmentTasks.push(
-            requestItemAlignment({
-              itemName: queryName,
-              quantity: queryQty,
-              fallbackCategoryKey: fallbackCatKey
-            }).then((aligned) => ({
-              uid: `meal-${meal.record_id || mIdx}-${iIdx}`,
-              date: dateDash,
-              source_badge: `餐點(${meal.meal_name || '自製'})`,
-              raw_name: `${cleanedIngName} (${portion}${unitLabel})`,
-              effective_quantity: queryQty,
-              category: aligned.category,
-              standard_name: aligned.standard_name,
-              factor_code: aligned.factor_code,
-              unit_factor: aligned.unit_factor,
-              carbon_kg: aligned.carbon_kg,
-              hidden_carbon_cost_kg: aligned.hidden_carbon_cost_kg,
-              declared_unit: aligned.declared_unit,
-              confidence: aligned.confidence,
-              is_estimated: aligned.is_estimated,
-              factor_source: aligned.factor_source,
-              basis: aligned.basis
-            }))
-          )
-        })
-      })
-    }
+    const [ledger, details] = await Promise.all([
+      apiFetch('/api/ledger', { query }),
+      apiFetch('/api/ledger/details', { query })
+    ])
+    summary.value = ledger.data.summary || {}
+    categoryBreakdownRaw.value = ledger.data.category_breakdown || []
+    weeklyRaw.value = ledger.data.weekly_series || []
+    dailySeries.value = (ledger.data.daily_series || []).map((d) => ({
+      date: d.date,
+      shortDate: d.date.slice(5),
+      kg: Number(Number(d.kg).toFixed(2))
+    }))
+    detailRows.value = (details.data || []).map(toRow)
   } catch (err) {
-    console.warn('讀取餐點紀錄失敗：', err)
+    // 伺服器異常或網路中斷（例外狀況 3）
+    rangeErrorMsg.value = err.message
+  } finally {
+    isLoading.value = false
   }
-
-  const rows = await Promise.all(alignmentTasks)
-  allCarbonRecords.value = rows.sort((a, b) => b.date.localeCompare(a.date))
-  isLoading.value = false
 }
 
-const filteredCarbonRecords = computed(() => {
-  if (!startDate.value || !endDate.value || endDate.value < startDate.value) {
-    return allCarbonRecords.value
-  }
-  return allCarbonRecords.value.filter(
-    (r) => r.date >= startDate.value && r.date <= endDate.value
-  )
-})
+const filteredCarbonRecords = computed(() => detailRows.value)
+const totalCarbonKg = computed(() => Number(summary.value.total_carbon_kg || 0))
+const hiddenCarbonKg = computed(() => Number(summary.value.hidden_carbon_kg || 0))
+// 換算用電度數()：用電度數 = 碳排 ÷ 電力排碳係數
+const equivalentElectricityKwh = computed(() => Number(summary.value.electricity_kwh || 0))
+const highCarbonItemCount = computed(() => Number(summary.value.high_carbon_count || 0))
+const lowCarbonItemCount = computed(() => Number(summary.value.low_carbon_count || 0))
 
-const totalCarbonKg = computed(() => {
-  const sum = filteredCarbonRecords.value.reduce((sumVal, r) => sumVal + Number(r.carbon_kg || 0), 0)
-  return Number(sum.toFixed(2))
-})
-
-const hiddenCarbonKg = computed(() => {
-  const sum = filteredCarbonRecords.value.reduce(
-    (acc, r) => acc + Number(r.hidden_carbon_cost_kg || 0),
-    0
-  )
-  return Number(sum.toFixed(2))
-})
-
-const equivalentElectricityKwh = computed(() => {
-  if (totalCarbonKg.value <= 0) return 0
-  return Math.round(totalCarbonKg.value / ELECTRICITY_FACTOR)
-})
-
-const highCarbonItemCount = computed(() => {
-  return filteredCarbonRecords.value.filter((r) => isRowHighCarbon(r)).length
-})
-
-const lowCarbonItemCount = computed(() => {
-  return filteredCarbonRecords.value.filter((r) => !isRowHighCarbon(r)).length
-})
-
-const categoryBreakdown = computed(() => {
-  const palette = {
-    食品飲料: '#10b981',
-    日用品: '#f59e0b',
-    包裝耗材: '#3b82f6'
-  }
-  const totals = { 食品飲料: 0, 日用品: 0, 包裝耗材: 0 }
-  filteredCarbonRecords.value.forEach((r) => {
-    const key = totals[r.category] !== undefined ? r.category : '日用品'
-    totals[key] += Number(r.carbon_kg || 0)
-  })
-  const grandTotal = Object.values(totals).reduce((a, b) => a + b, 0)
-  return Object.keys(totals).map((name) => {
-    const kgVal = Number(totals[name].toFixed(2))
-    const pct = grandTotal > 0 ? Number(((totals[name] / grandTotal) * 100).toFixed(1)) : 0
-    return {
-      name,
-      kg: kgVal,
-      percent: pct,
-      color: palette[name]
-    }
-  })
-})
+const CATEGORY_COLORS = { 食品飲料: '#10b981', 日用品: '#f59e0b', 包裝耗材: '#3b82f6' }
+const categoryBreakdown = computed(() =>
+  categoryBreakdownRaw.value.map((c) => ({
+    name: c.name,
+    kg: Number(c.kg || 0),
+    percent: Number(c.percent || 0),
+    color: CATEGORY_COLORS[c.name] || '#9ca3af'
+  }))
+)
 
 const donutGradientStyle = computed(() => {
   let acc = 0
@@ -753,123 +414,39 @@ const donutGradientStyle = computed(() => {
   return `conic-gradient(${segments.join(', ')})`
 })
 
+// 統計週別碳排()：後端以起始日起每 7 天一週加總
 const weeklySeries = computed(() => {
-  const buckets = [
-    { label: '第1週', kg: 0 },
-    { label: '第2週', kg: 0 },
-    { label: '第3週', kg: 0 },
-    { label: '第4週', kg: 0 },
-    { label: '第5週', kg: 0 }
-  ]
-  filteredCarbonRecords.value.forEach((r) => {
-    const d = parseIsoDateLocal(r.date)
-    if (!d) return
-    const weekIdx = Math.min(4, Math.max(0, Math.floor((d.getDate() - 1) / 7)))
-    buckets[weekIdx].kg += Number(r.carbon_kg || 0)
-  })
-  const maxKg = Math.max(...buckets.map((b) => b.kg), 0.1)
-  return buckets.map((b) => {
-    const rounded = Number(b.kg.toFixed(2))
-    const pct = rounded > 0 ? Math.max(12, Math.round((rounded / maxKg) * 100)) : 4
+  const maxKg = Math.max(...weeklyRaw.value.map((w) => Number(w.kg || 0)), 0.1)
+  return weeklyRaw.value.map((w) => {
+    const kg = Number(Number(w.kg || 0).toFixed(2))
     return {
-      label: b.label,
-      kg: rounded,
-      heightPct: pct
+      label: w.label,
+      kg,
+      heightPct: kg > 0 ? Math.max(12, Math.round((kg / maxKg) * 100)) : 4
     }
   })
-})
-
-const dailySeries = computed(() => {
-  const map = new Map()
-  filteredCarbonRecords.value.forEach((r) => {
-    if (!r.date) return
-    map.set(r.date, (map.get(r.date) || 0) + Number(r.carbon_kg || 0))
-  })
-  return Array.from(map.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([date, kg]) => ({
-      date,
-      shortDate: date.slice(5),
-      kg: Number(kg.toFixed(2))
-    }))
 })
 
 const dailyPoints = computed(() => {
   const list = dailySeries.value
   if (list.length === 0) return []
   const maxKg = Math.max(...list.map((d) => d.kg), 0.1)
-  const stepX = 56
-  return list.map((item, idx) => {
-    const x = 28 + idx * stepX
-    const ratio = item.kg / maxKg
-    const y = 140 - ratio * 105
-    return {
-      ...item,
-      x,
-      y
-    }
-  })
+  return list.map((item, idx) => ({
+    ...item,
+    x: 28 + idx * 56,
+    y: 140 - (item.kg / maxKg) * 105
+  }))
 })
 
-const dailyPolylinePoints = computed(() => {
-  return dailyPoints.value.map((p) => `${p.x},${p.y}`).join(' ')
-})
+const dailyPolylinePoints = computed(() => dailyPoints.value.map((p) => `${p.x},${p.y}`).join(' '))
 
 const displayedDetailRows = computed(() => {
-  if (!onlyLowConfidence.value) return filteredCarbonRecords.value
-  return filteredCarbonRecords.value.filter((r) => isRowEstimated(r))
+  if (!onlyLowConfidence.value) return detailRows.value
+  return detailRows.value.filter((r) => isRowEstimated(r))
 })
 
-const applyManualCorrection = async () => {
-  if (!selectedDetailRow.value || isCorrecting.value) return
-  const chosen = factorOptions.value.find(
-    (o) => o.factor_code === selectedCorrectionKey.value
-  )
-  if (!chosen) return
-
-  isCorrecting.value = true
-  const row = selectedDetailRow.value
-  const qty = Math.max(0.01, Number(row.effective_quantity || 1))
-  const unitFactor = Number(chosen.unit_factor || 0)
-  const newCarbonKg = Number((qty * unitFactor).toFixed(4))
-  const hiddenRatio = chosen.hidden_ratio ?? defaultHiddenRatio.value
-  const newHiddenKg = Number((newCarbonKg * hiddenRatio).toFixed(4))
-
-  try {
-    await fetch(`${API_BASE_URL}/api/carbon/ai/correct`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        item_name: row.raw_name,
-        factor_code: chosen.factor_code,
-        category_key: chosen.category_key,
-        custom_kg_co2e: unitFactor
-      })
-    })
-  } catch (err) {
-    console.warn('同步手動校正至後端失敗：', err)
-  } finally {
-    row.standard_name = chosen.factor_name
-    row.factor_code = chosen.factor_code
-    row.category = normalizeDisplayCategory(chosen.category, chosen.category_key)
-    row.unit_factor = unitFactor
-    row.carbon_kg = newCarbonKg
-    row.hidden_carbon_cost_kg = newHiddenKg
-    row.declared_unit = chosen.declared_unit || '件'
-    row.confidence = 1.0
-    row.is_estimated = false
-    row.factor_source = `${chosen.source}（使用者手動校正）`
-    row.basis = `使用者手動校正為 ${chosen.factor_name}（${unitFactor} kg CO₂e / ${row.declared_unit}）× 基數 ${qty}`
-    alignmentCache.clear()
-    isCorrecting.value = false
-    selectedDetailRow.value = null
-  }
-}
-
-onMounted(async () => {
+onMounted(() => {
   switchRangeMode('month')
-  await loadFactorOptions()
-  await loadCarbonData()
 })
 </script>
 
@@ -1427,13 +1004,18 @@ onMounted(async () => {
   font-weight: 700;
 }
 
-.correct-box {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  font-size: 0.86rem;
-  font-weight: 600;
-  color: #111827;
+.review-note {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.review-note.warn {
+  background: #fffbeb;
+  color: #92400e;
 }
 
 .select-control {

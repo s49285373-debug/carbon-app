@@ -1,70 +1,67 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
+import { apiFetch } from '../api'
 
 const router = useRouter()
 
-// 定義表單欄位資料
 const phone = ref('')
 const password = ref('')
 const nickname = ref('')
 const message = ref('')
 const isSuccess = ref(false)
+const submitting = ref(false)
+let redirectTimer = null
 
-// 限制手機欄位只能輸入數字，並自動截斷至 10 碼
 const handlePhoneInput = (e) => {
-  let value = e.target.value.replace(/\D/g, '')
-  if (value.length > 10) {
-    value = value.slice(0, 10)
-  }
-  phone.value = value
+  phone.value = e.target.value.replace(/\D/g, '').slice(0, 10)
 }
 
-// 點擊註冊按鈕觸發的函式
+// 檢查格式是否正確()：依表 4-1-2-1-1-2-2 APP 會員註冊資料詞彙
+const validate = () => {
+  if (!/^09\d{8}$/.test(phone.value)) {
+    return '手機號碼格式錯誤！請輸入以 09 開頭且共 10 碼的數字（例如: 0912345678）'
+  }
+  if (!/^[A-Za-z0-9]{6,20}$/.test(password.value)) {
+    return '密碼需為 6～20 碼英文字母或數字'
+  }
+  const nick = nickname.value.trim()
+  if (nick.length < 1 || nick.length > 20) {
+    return '暱稱需為 1～20 個字元'
+  }
+  return ''
+}
+
 const handleRegister = async () => {
-  // 強制驗證台灣手機號碼格式 (09 開頭，後面 8 位數字)
-  const phoneRegex = /^09\d{8}$/
-  if (!phoneRegex.test(phone.value)) {
+  if (submitting.value) return
+  const err = validate()
+  if (err) {
     isSuccess.value = false
-    message.value = '手機號碼格式錯誤！請輸入以 09 開頭且共 10 碼的數字（例如: 0912345678）'
+    message.value = err
     return
   }
 
+  submitting.value = true
   try {
-    // 自動讀取 Vercel 的環境變數，若在本地則預設連到 127.0.0.1:8000
-    const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
-
-    const response = await fetch(`${apiBaseUrl}/api/register`, {
+    const result = await apiFetch('/api/register', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        phone: phone.value,
-        password: password.value,
-        nickname: nickname.value,
-        role: 'general' // 預設身分為一般民眾
-      })
+      auth: false,
+      body: { phone: phone.value, password: password.value, nickname: nickname.value.trim() }
     })
-
-    const result = await response.json()
-
-    if (response.ok) {
-      isSuccess.value = true
-      message.value = result.message || '註冊成功！3秒後將跳轉至登入頁面...'
-      setTimeout(() => {
-        router.push('/login')
-      }, 3000)
-    } else {
-      isSuccess.value = false
-      message.value = result.detail || '註冊失敗，請檢查輸入內容。'
-    }
+    isSuccess.value = true
+    message.value = `${result.message || '註冊成功'}，3 秒後將跳轉至登入頁面...`
+    redirectTimer = setTimeout(() => router.push('/login'), 3000)
   } catch (error) {
-    console.error('連線錯誤:', error)
     isSuccess.value = false
-    message.value = '無法連線至後端伺服器，請確認後端是否已啟動！'
+    message.value = error.message || '註冊失敗，請檢查輸入內容。'
+  } finally {
+    submitting.value = false
   }
 }
+
+onBeforeUnmount(() => {
+  if (redirectTimer) clearTimeout(redirectTimer)
+})
 </script>
 
 <template>
@@ -98,26 +95,32 @@ const handleRegister = async () => {
         <!-- 密碼欄位 -->
         <div class="form-group">
           <label for="password" class="form-label">密碼</label>
-          <input v-model="password" id="password" name="password" type="password" required 
-            class="form-input" 
-            placeholder="請輸入密碼">
+          <input v-model="password" id="password" name="password" type="password" required
+            maxlength="20" autocomplete="new-password"
+            class="form-input"
+            placeholder="6～20 碼英文字母或數字">
         </div>
 
         <!-- 暱稱欄位 -->
         <div class="form-group">
           <label for="nickname" class="form-label">暱稱</label>
-          <input v-model="nickname" id="nickname" name="nickname" type="text" required 
-            class="form-input" 
-            placeholder="請輸入您的暱稱">
+          <input v-model="nickname" id="nickname" name="nickname" type="text" required
+            maxlength="20"
+            class="form-input"
+            placeholder="請輸入您的暱稱（最多 20 字）">
         </div>
 
         <!-- 註冊按鈕 -->
         <div class="pt-2">
-          <button type="submit" class="register-btn">
-            確認註冊
+          <button type="submit" class="register-btn" :disabled="submitting">
+            {{ submitting ? '註冊中...' : '確認註冊' }}
           </button>
         </div>
       </form>
+
+      <div class="back-login">
+        <router-link to="/login" class="back-login-link">已有帳號？返回登入</router-link>
+      </div>
 
       <!-- 顯示後端或前端驗證回傳的訊息 -->
       <div v-if="message" :class="isSuccess ? 'msg-success' : 'msg-error'" class="msg-box">
@@ -135,7 +138,7 @@ const handleRegister = async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-image: url('/src/assets/forest-bg.jpg');
+  background-image: url('../assets/forest-bg.jpg');
   background-size: cover;
   background-position: center;
   background-repeat: no-repeat;
@@ -212,6 +215,22 @@ const handleRegister = async () => {
 
 .register-btn:hover {
   background-color: #047857;
+}
+
+.register-btn:disabled {
+  background-color: #6ee7b7;
+  cursor: not-allowed;
+}
+
+.back-login {
+  text-align: center;
+  margin-top: 1rem;
+}
+
+.back-login-link {
+  color: #059669;
+  font-size: 0.9rem;
+  text-decoration: none;
 }
 
 /* 訊息提示框 */
