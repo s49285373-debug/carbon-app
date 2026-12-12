@@ -21,6 +21,7 @@
             required
             maxlength="10"
             inputmode="numeric"
+            autocomplete="username"
             placeholder="請輸入手機號碼 (例如: 0912345678)" 
             class="form-input"
           />
@@ -33,14 +34,15 @@
             v-model="password" 
             type="password" 
             required
+            autocomplete="current-password"
             placeholder="請輸入密碼" 
             class="form-input"
           />
         </div>
 
-        <!-- 綠色登入按鈕 -->
-        <button type="submit" class="login-btn">
-          登入
+        <!-- 綠色登入按鈕（送出中會停用，避免重複送出） -->
+        <button type="submit" class="login-btn" :disabled="loading">
+          {{ loading ? '登入中...' : '登入' }}
         </button>
       </form>
 
@@ -62,6 +64,7 @@ import { useRouter } from 'vue-router'
 const router = useRouter()
 const phone = ref('')
 const password = ref('')
+const loading = ref(false)
 
 // 限制手機欄位只能輸入數字，並自動截斷至 10 碼
 const handlePhoneInput = (e) => {
@@ -73,6 +76,8 @@ const handlePhoneInput = (e) => {
 }
 
 const handleLogin = async () => {
+  if (loading.value) return
+
   // 強制驗證台灣手機號碼格式 (09 開頭，後面 8 位數字)
   const phoneRegex = /^09\d{8}$/
   if (!phoneRegex.test(phone.value)) {
@@ -80,9 +85,8 @@ const handleLogin = async () => {
     return
   }
 
+  loading.value = true
   try {
-    console.log('送出登入:', { phone: phone.value, password: password.value })
-
     // 動態讀取環境變數的後端網址（支援 Railway 雲端或本機）
     const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 
@@ -98,16 +102,16 @@ const handleLogin = async () => {
       })
     })
 
-    const data = await response.json()
+    const data = await response.json().catch(() => ({}))
 
     if (!response.ok) {
       throw new Error(data.detail || '登入失敗')
     }
 
-    // 取得後端回傳的真實暱稱
-    const userNickname = data.nickname || data.user_nickname || data.user?.nickname || '使用者'
+    // 取得後端回傳的暱稱
+    const userNickname = data.nickname || '使用者'
 
-    // 將真實從資料庫拿到的暱稱與帳號存入 localStorage
+    // 將暱稱與帳號存入 localStorage
     localStorage.setItem('user_nickname', userNickname)
     localStorage.setItem('user_phone', phone.value)
 
@@ -116,8 +120,10 @@ const handleLogin = async () => {
     router.push('/dashboard')
 
   } catch (error) {
-    console.error('登入失敗:', error)
+    console.error('登入失敗:', error.message)
     alert('登入失敗，請檢查手機號碼或密碼是否正確')
+  } finally {
+    loading.value = false
   }
 }
 </script>
@@ -207,6 +213,11 @@ const handleLogin = async () => {
 
 .login-btn:hover {
   background-color: #047857;
+}
+
+.login-btn:disabled {
+  background-color: #6ee7b7;
+  cursor: not-allowed;
 }
 
 /* 下方先註冊按鈕 (無框線) */
