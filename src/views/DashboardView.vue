@@ -113,6 +113,30 @@
               </div>
             </div>
 
+            <!-- 匯入財政部雲端發票：至平台「手機條碼發票查詢」下載 CSV 後上傳 -->
+            <div
+              class="moea-import-card"
+              :class="{ 'is-dragover': csvDragOver }"
+              @dragenter.prevent="csvDragOver = true"
+              @dragover.prevent="csvDragOver = true"
+              @dragleave.prevent="onCsvDragLeave"
+              @drop.prevent="onCsvDrop"
+            >
+              <div class="moea-import-text">
+                <strong>☁️ 匯入財政部雲端發票</strong>
+                <small>點「前往財政部下載」→ 登入後查詢期間 → 下載 CSV，再把檔案<b>直接拖到這個框</b>，或按「上傳 CSV 匯入」</small>
+              </div>
+              <div class="moea-import-actions">
+                <a class="moea-link-btn" :href="MOF_EINVOICE_URL" target="_blank" rel="noopener">前往財政部下載 ↗</a>
+                <label class="moea-upload-btn" :class="{ busy: csvImporting }">
+                  {{ csvImporting ? `匯入中 ${csvProgress}` : '上傳 CSV 匯入' }}
+                  <input type="file" accept=".csv,text/csv" hidden :disabled="csvImporting" @change="importMofCsv" />
+                </label>
+              </div>
+              <p v-if="csvResultMsg" class="moea-import-result">{{ csvResultMsg }}</p>
+              <div v-if="csvDragOver" class="moea-drop-hint">放開即可匯入 CSV</div>
+            </div>
+
             <div class="passbook-filter-row">
               <div class="filter-left-group">
                 <button class="filter-pill-btn" @click="cycleSourceFilter">
@@ -1445,6 +1469,163 @@ const handleWeeklyAlert = (weekly) => {
 const loadUserSession = () => {
   nickname.value = session.nickname
   userPhone.value = session.phone
+}
+
+// ---- 匯入財政部電子發票整合服務平台 CSV（手機條碼發票查詢 → 下載）----
+const MOF_EINVOICE_URL = 'https://www.einvoice.nat.gov.tw/portal/btc/mobile/btc502w/detail'
+const csvImporting = ref(false)
+const csvProgress = ref('')
+const csvResultMsg = ref('')
+
+const decodeCsvBytes = (buf) => {
+  for (const enc of ['utf-8', 'big5']) {
+    try {
+      return new TextDecoder(enc, { fatal: true }).decode(buf).replace(/^\uFEFF/, '')
+    } catch {
+      // 換下一種編碼
+    }
+  }
+  return new TextDecoder('utf-8').decode(buf)
+}
+
+const parseCsv = (text) => {
+  const rows = []
+  let row = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++ }
+      else if (ch === '"') quoted = false
+      else cell += ch
+    } else if (ch === '"') quoted = true
+    else if (ch === ',') { row.push(cell); cell = '' }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++
+      row.push(cell); cell = ''
+      if (row.some((c) => c.trim())) rows.push(row)
+      row = []
+    } else cell += ch
+  }
+  row.push(cell)
+  if (row.some((c) => c.trim())) rows.push(row)
+  return rows
+}
+
+const guessCsvCategory = (store, items) => {
+  if (/便利|統一超商|全家|萊爾富|OK|來來/.test(store)) return '便利商店'
+  if (/全聯|家樂福|大潤發|好市多|愛買|美廉社|超市|量販/.test(store)) return '量販超市'
+  const food = /堡|飯|麵|薯|派|蛋|雞|豬|牛|奶|茶|咖啡|飲|餐|便當|巧克力|餅|湯|吐司|沙拉|可樂|雪碧|果汁|豆漿|乳|零食|洋芋片|海苔|糖/
+  if (/餐|食|小吃|廚|鍋|外送/.test(store) || items.some((it) => food.test(it.item_name))) return '餐飲消費'
+  return '一般消費'
+}
+
+const buildInvoicesFromCsv = (rows) => {
+  const header = rows[0].map((h) => h.trim())
+  const col = (...must) => header.findIndex((h) => must.every((m) => h.includes(m)))
+  const c = {
+    no: col('發票號碼'), date: col('發票日期'), total: col('發票金額'), status: col('發票狀態'),
+    sellerId: col('賣方', '統'), seller: col('賣方名稱'), name: col('品名'),
+    qty: col('數量'), price: col('單價'), amount: col('消費明細', '金額')
+  }
+  if (c.no < 0 || c.date < 0 || c.name < 0) throw new Error('這不是財政部「手機條碼發票查詢」下載的 CSV（找不到發票號碼、發票日期或品名欄位）')
+  const get = (r, i) => (i >= 0 && i < r.length ? String(r[i]).trim() : '')
+  const num = (s, d = 0) => { const n = Number(String(s).replace(/,/g, '')); return Number.isFinite(n) && s !== '' ? n : d }
+  const map = new Map()
+  let voided = 0
+  for (const r of rows.slice(1)) {
+    const no = get(r, c.no).replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+    if (!/^[A-Z]{2}\d{8}$/.test(no)) continue
+    if (get(r, c.status).includes('作廢')) { voided++; continue }
+    if (!map.has(no)) {
+      const d = get(r, c.date).replace(/\D/g, '')
+      const date = d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`
+        : d.length === 7 ? `${Number(d.slice(0, 3)) + 1911}-${d.slice(3, 5)}-${d.slice(5, 7)}` : null
+      const taxId = get(r, c.sellerId).replace(/\D/g, '')
+      map.set(no, {
+        invoice_number: no, purchase_date: date, store_name: get(r, c.seller) || null,
+        seller_tax_id: taxId.length === 8 ? taxId : null, total_amount: num(get(r, c.total)),
+        source_type: 'qr', items: []
+      })
+    }
+    const name = get(r, c.name)
+    if (!name) continue
+    let qty = num(get(r, c.qty), 1)
+    let price = num(get(r, c.price), 0)
+    let amount = num(get(r, c.amount), qty * price)
+    if (qty <= 0) { qty = 1; price = 0; amount = 0 }
+    if (amount < 0 && price > 0) price = -price
+    map.get(no).items.push({ item_name: name.slice(0, 120), quantity: qty, unit_price: price, amount })
+  }
+  const list = [...map.values()].filter((inv) => inv.purchase_date && inv.items.length)
+  list.forEach((inv) => { inv.category_name = guessCsvCategory(inv.store_name || '', inv.items) })
+  return { list, voided }
+}
+
+const csvDragOver = ref(false)
+
+const onCsvDragLeave = (event) => {
+  // 只有真的離開卡片（而不是移到卡片內的子元素）才取消高亮
+  if (!event.currentTarget.contains(event.relatedTarget)) csvDragOver.value = false
+}
+
+const onCsvDrop = async (event) => {
+  csvDragOver.value = false
+  if (csvImporting.value) return
+  const file = event.dataTransfer?.files?.[0]
+  if (!file) return
+  if (!/\.csv$/i.test(file.name) && file.type !== 'text/csv') {
+    csvResultMsg.value = '⚠️ 請拖入財政部下載的 .csv 檔案'
+    return
+  }
+  await importCsvFile(file)
+}
+
+const importMofCsv = async (event) => {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  await importCsvFile(file)
+}
+
+const importCsvFile = async (file) => {
+  csvResultMsg.value = ''
+  let parsed
+  try {
+    const rows = parseCsv(decodeCsvBytes(await file.arrayBuffer()))
+    if (rows.length < 2) throw new Error('CSV 沒有資料')
+    parsed = buildInvoicesFromCsv(rows)
+  } catch (err) {
+    csvResultMsg.value = `⚠️ ${err.message}`
+    return
+  }
+  if (!parsed.list.length) {
+    csvResultMsg.value = '⚠️ CSV 裡沒有可匯入的發票'
+    return
+  }
+  if (!confirm(`讀到 ${parsed.list.length} 張發票（略過作廢 ${parsed.voided} 張），確定匯入嗎？`)) return
+  csvImporting.value = true
+  let ok = 0, dup = 0, fail = 0
+  for (const [i, inv] of parsed.list.entries()) {
+    csvProgress.value = `${i + 1}/${parsed.list.length}`
+    try {
+      await apiFetch('/api/invoices', { method: 'POST', body: inv })
+      ok++
+    } catch (err) {
+      if (err.status === 409) dup++
+      else { fail++; console.warn('匯入失敗', inv.invoice_number, err) }
+    }
+  }
+  csvImporting.value = false
+  csvProgress.value = ''
+  csvResultMsg.value = `✅ 新匯入 ${ok} 張、已存在略過 ${dup} 張${fail ? `、失敗 ${fail} 張` : ''}`
+  await syncInvoicesFromCloud()
+  await refreshTotalCarbonKg()
+  // 切到最新一張匯入發票所在的期別，匯入完立刻看得到
+  const latest = parsed.list.map((inv) => inv.purchase_date).sort().pop()
+  const idx = periods.indexOf(formatRocPeriodBadge(latest))
+  if (idx >= 0) currentPeriodIndex.value = idx
 }
 
 const syncInvoicesFromCloud = async () => {
@@ -3234,6 +3415,98 @@ const handleLogout = async () => {
   padding: 0.55rem 0.85rem;
   font-size: 0.86rem;
   text-align: center;
+}
+
+.moea-import-card {
+  border: 1.5px dashed #93c5fd;
+  background-color: #eff6ff;
+  border-radius: 14px;
+  padding: 0.8rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.moea-import-card {
+  position: relative;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.moea-import-card.is-dragover {
+  background-color: #dbeafe;
+  border-color: #2563eb;
+  border-style: solid;
+}
+
+.moea-drop-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background-color: rgba(37, 99, 235, 0.88);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 1rem;
+  pointer-events: none;
+}
+
+.moea-import-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  color: #1e3a8a;
+  flex: 1 1 240px;
+}
+
+.moea-import-text small {
+  color: #475569;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.moea-import-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.moea-link-btn,
+.moea-upload-btn {
+  border-radius: 999px;
+  padding: 0.42rem 0.9rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.moea-link-btn {
+  background-color: #ffffff;
+  color: #1d4ed8;
+  border: 1px solid #93c5fd;
+}
+
+.moea-upload-btn {
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+.moea-upload-btn.busy {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.moea-import-result {
+  width: 100%;
+  margin: 0;
+  font-size: 0.82rem;
+  color: #1e3a8a;
+  font-weight: 600;
 }
 
 .passbook-filter-row {
