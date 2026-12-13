@@ -41,8 +41,23 @@
         <p v-if="rangeErrorMsg" class="range-error-text">⚠️ {{ rangeErrorMsg }}</p>
       </section>
 
+      <!-- 數據呈現細分：總覽／類別佔比／碳排趨勢／碳排明細，一次只顯示一個區塊 -->
+      <nav class="ledger-tabs" role="tablist">
+        <button
+          v-for="t in LEDGER_VIEWS"
+          :key="t.key"
+          type="button"
+          role="tab"
+          :aria-selected="activeView === t.key"
+          :class="['ledger-tab', { active: activeView === t.key }]"
+          @click="setView(t.key)"
+        >
+          <span class="tab-icon">{{ t.icon }}</span>{{ t.label }}
+        </button>
+      </nav>
+
       <!-- 2. 摘要指標卡片（總碳排、家庭用電、高碳排 / 低碳排） -->
-      <section class="summary-stack">
+      <section v-show="activeView === 'overview'" class="summary-stack">
         <div class="kpi-card highlight-green">
           <span class="kpi-label">區間總碳排放量</span>
           <strong class="kpi-value">{{ totalCarbonKg.toFixed(2) }} <small>kg CO₂e</small></strong>
@@ -63,14 +78,14 @@
       </section>
 
       <!-- 無資料提示 -->
-      <section v-if="filteredCarbonRecords.length === 0" class="empty-card">
+      <section v-if="filteredCarbonRecords.length === 0 && activeView !== 'overview'" class="empty-card">
         <p>{{ isLoading ? '正在彙整碳足跡數據...' : '所選時間區段內尚無發票或餐點碳排紀錄' }}</p>
         <button class="primary-btn" @click="$router.push('/dashboard')">前往掃描發票或新增餐點</button>
       </section>
 
       <template v-else>
         <!-- 3. 消費類別碳排佔比 -->
-        <section class="chart-card">
+        <section v-show="activeView === 'category'" class="chart-card">
           <div class="card-header-row">
             <h3>📊 消費類別碳排佔比</h3>
             <span class="badge-pill">共 {{ filteredCarbonRecords.length }} 筆明細</span>
@@ -104,7 +119,7 @@
         </section>
 
         <!-- 4. 碳排週比較與每日趨勢 -->
-        <section class="chart-card">
+        <section v-show="activeView === 'trend'" class="chart-card">
           <div class="card-header-row">
             <h3>📈 碳排週比較與每日趨勢</h3>
           </div>
@@ -180,7 +195,7 @@
         </section>
 
         <!-- 5. 碳排明細與信心分數列表 -->
-        <section class="chart-card">
+        <section v-show="activeView === 'detail'" class="chart-card">
           <div class="card-header-row">
             <h3>🧾 碳排明細與 AI 語意對齊依據</h3>
             <label class="only-est-toggle">
@@ -211,7 +226,11 @@
                     <div class="raw-name">{{ row.raw_name }}</div>
                     <small class="source-mini">{{ row.date }} · {{ row.source_badge }}</small>
                   </td>
-                  <td class="col-std">{{ row.standard_name }}</td>
+                  <td class="col-std">
+                    {{ row.standard_name }}
+                    <small v-if="factorKind(row) === 'none'" class="factor-tag tag-none">無對應係數・類別平均估算</small>
+                    <small v-else-if="factorKind(row) === 'ext'" class="factor-tag tag-ext">文獻推估</small>
+                  </td>
                   <td class="num-col">{{ Number(row.unit_factor || 0).toFixed(2) }}</td>
                   <td class="num-col"><strong>{{ Number(row.carbon_kg || 0).toFixed(2) }}</strong> kg</td>
                   <td class="col-conf">
@@ -241,6 +260,12 @@
         <div class="info-box">
           <p><strong>原始品名：</strong>{{ selectedDetailRow.raw_name }}（計算基數：{{ selectedDetailRow.effective_quantity }} {{ selectedDetailRow.declared_unit }}）</p>
           <p><strong>目前對齊：</strong>{{ selectedDetailRow.standard_name }}</p>
+          <p v-if="factorKind(selectedDetailRow) === 'none'" class="warn-tag">
+            ⚠️ 係數庫中找不到對應品項，暫以「{{ selectedDetailRow.category_label || '類別' }}」平均值估算（信心分數 0.00）
+          </p>
+          <p v-else-if="factorKind(selectedDetailRow) === 'ext'" class="warn-tag">
+            📚 環境部係數庫無此品項，採國際文獻原料組成推估的補充係數
+          </p>
           <p><strong>單位碳係數：</strong>{{ Number(selectedDetailRow.unit_factor || 0).toFixed(4) }} kg CO₂e / {{ selectedDetailRow.declared_unit }}</p>
           <p><strong>推估碳排量：</strong>{{ Number(selectedDetailRow.carbon_kg || 0).toFixed(4) }} kg CO₂e（隱形碳：{{ Number(selectedDetailRow.hidden_carbon_cost_kg || 0).toFixed(4) }} kg）</p>
           <p>
@@ -258,6 +283,7 @@
           <template v-else-if="selectedDetailRow.audit_status === 'pending'">
             ℹ️ 此筆為估算或低信心品項，估算值已計入碳帳本；若管理者日後校正係數，碳排會自動更新
           </template>
+          <template v-else-if="factorKind(selectedDetailRow) === 'ext'">此筆已由文獻推估補充係數自動對齊</template>
           <template v-else>此筆已由標準碳排放係數庫自動對齊</template>
         </div>
 
@@ -271,7 +297,23 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { apiFetch, toIsoDate } from '../api'
+
+// 數據呈現細分為四個區塊；網址帶 ?view= 可直接開啟指定區塊（例：/ledger?view=detail）
+const LEDGER_VIEWS = [
+  { key: 'overview', label: '總覽', icon: '📋' },
+  { key: 'category', label: '類別佔比', icon: '📊' },
+  { key: 'trend', label: '碳排趨勢', icon: '📈' },
+  { key: 'detail', label: '碳排明細', icon: '🧾' }
+]
+const route = useRoute()
+const router = useRouter()
+const activeView = ref(LEDGER_VIEWS.some((v) => v.key === route.query.view) ? route.query.view : 'overview')
+const setView = (key) => {
+  activeView.value = key
+  router.replace({ query: { ...route.query, view: key } }).catch(() => {})
+}
 
 // 碳帳本資料一律由後端「碳排推估紀錄」彙整（GET /api/ledger、/api/ledger/details）。
 // 舊版每次開啟頁面都把所有發票品項重新送去語意對齊，且餐點資料讀自瀏覽器 localStorage。
@@ -293,6 +335,15 @@ const selectedDetailRow = ref(null)
 
 const ELECTRICITY_FACTOR = computed(() => Number(summary.value.electricity_factor || 0.471))
 const CONFIDENCE_THRESHOLD = computed(() => Number(summary.value.confidence_threshold || 0.75))
+
+// 係數類型：none＝係數庫查無、以類別平均估算；ext＝文獻推估補充係數；moenv＝環境部係數
+const factorKind = (row) => {
+  if (!row) return ''
+  const code = String(row.factor_code || '')
+  if (!code) return row.is_estimated ? 'none' : ''
+  if (code.startsWith('EXT-')) return 'ext'
+  return 'moenv'
+}
 
 const isRowEstimated = (row) => {
   if (!row) return false
@@ -348,6 +399,7 @@ const toRow = (r) => ({
   category: r.display_category,
   standard_name: r.standard_name,
   factor_code: r.factor_code,
+  category_label: r.category_label,
   unit_factor: r.unit_factor,
   carbon_kg: r.total_carbon,
   hidden_carbon_cost_kg: r.hidden_carbon,
@@ -586,6 +638,33 @@ onMounted(() => {
   font-weight: 600;
 }
 
+.ledger-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+}
+.ledger-tab {
+  border: none;
+  background: transparent;
+  border-radius: 10px;
+  padding: 10px 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #4b5563;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ledger-tab:hover { background: #f0fdf4; }
+.ledger-tab.active { background: #059669; color: #fff; }
+.tab-icon { margin-right: 4px; }
+@media (max-width: 480px) {
+  .ledger-tab { font-size: 12px; padding: 8px 2px; }
+  .tab-icon { display: block; margin: 0 0 2px; }
+}
 .summary-stack {
   display: flex;
   flex-direction: column;
@@ -911,6 +990,22 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.factor-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.factor-tag.tag-none {
+  background: #fff4e5;
+  color: #b45309;
+}
+.factor-tag.tag-ext {
+  background: #eef4ff;
+  color: #3b5bdb;
+}
 .conf-badge {
   display: inline-block;
   padding: 0.18rem 0.55rem;

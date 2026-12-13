@@ -1517,7 +1517,8 @@ const guessCsvCategory = (store, items) => {
   if (/便利|統一超商|全家|萊爾富|OK|來來/.test(store)) return '便利商店'
   if (/全聯|家樂福|大潤發|好市多|愛買|美廉社|超市|量販/.test(store)) return '量販超市'
   const food = /堡|飯|麵|薯|派|蛋|雞|豬|牛|奶|茶|咖啡|飲|餐|便當|巧克力|餅|湯|吐司|沙拉|可樂|雪碧|果汁|豆漿|乳|零食|洋芋片|海苔|糖/
-  if (/餐|食|小吃|廚|鍋|外送/.test(store) || items.some((it) => food.test(it.item_name))) return '餐飲消費'
+  const nonFood = /飯店|茶樹|菜瓜布|奶瓶/g // 含食物字但不是食物
+  if (/餐|食|小吃|廚|鍋|外送/.test(store) || items.some((it) => it.amount >= 0 && food.test(it.item_name.replace(nonFood, '')))) return '餐飲消費'
   return '一般消費'
 }
 
@@ -1532,18 +1533,30 @@ const buildInvoicesFromCsv = (rows) => {
   if (c.no < 0 || c.date < 0 || c.name < 0) throw new Error('這不是財政部「手機條碼發票查詢」下載的 CSV（找不到發票號碼、發票日期或品名欄位）')
   const get = (r, i) => (i >= 0 && i < r.length ? String(r[i]).trim() : '')
   const num = (s, d = 0) => { const n = Number(String(s).replace(/,/g, '')); return Number.isFinite(n) && s !== '' ? n : d }
+  // 蝦皮等平台的發票號碼末 3 碼會被遮成 ***：依日期與賣方補上固定數字，重複匯入時仍能辨識為同一張
+  const fillMasked = (no, key) => {
+    const stars = (no.match(/\*/g) || []).length
+    if (!stars) return no
+    let h = 0
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 1000000007
+    const digits = String(h % 10 ** stars).padStart(stars, '0')
+    let k = 0
+    return no.replace(/\*/g, () => digits[k++])
+  }
   const map = new Map()
   let voided = 0
   for (const r of rows.slice(1)) {
-    const no = get(r, c.no).replace(/[^A-Za-z0-9]/g, '').toUpperCase()
-    if (!/^[A-Z]{2}\d{8}$/.test(no)) continue
+    const rawNo = get(r, c.no).replace(/[^A-Za-z0-9*]/g, '').toUpperCase()
+    if (!/^[A-Z]{2}[0-9*]{8}$/.test(rawNo)) continue
     if (get(r, c.status).includes('作廢')) { voided++; continue }
-    if (!map.has(no)) {
+    const groupKey = `${rawNo}|${get(r, c.date)}|${get(r, c.sellerId)}`
+    const no = fillMasked(rawNo, groupKey)
+    if (!map.has(groupKey)) {
       const d = get(r, c.date).replace(/\D/g, '')
       const date = d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`
         : d.length === 7 ? `${Number(d.slice(0, 3)) + 1911}-${d.slice(3, 5)}-${d.slice(5, 7)}` : null
       const taxId = get(r, c.sellerId).replace(/\D/g, '')
-      map.set(no, {
+      map.set(groupKey, {
         invoice_number: no, purchase_date: date, store_name: get(r, c.seller) || null,
         seller_tax_id: taxId.length === 8 ? taxId : null, total_amount: num(get(r, c.total)),
         source_type: 'qr', items: []
@@ -1556,7 +1569,7 @@ const buildInvoicesFromCsv = (rows) => {
     let amount = num(get(r, c.amount), qty * price)
     if (qty <= 0) { qty = 1; price = 0; amount = 0 }
     if (amount < 0 && price > 0) price = -price
-    map.get(no).items.push({ item_name: name.slice(0, 120), quantity: qty, unit_price: price, amount })
+    map.get(groupKey).items.push({ item_name: name.slice(0, 120), quantity: qty, unit_price: price, amount })
   }
   const list = [...map.values()].filter((inv) => inv.purchase_date && inv.items.length)
   list.forEach((inv) => { inv.category_name = guessCsvCategory(inv.store_name || '', inv.items) })

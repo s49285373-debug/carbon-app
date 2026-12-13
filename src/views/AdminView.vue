@@ -111,6 +111,19 @@
                     </option>
                   </optgroup>
                 </select>
+                <!-- 前三筆候選直接列出，不必打開下拉選單也能比較；點一下即選取 -->
+                <ul v-if="row.candidates.length" class="cand-list">
+                  <li
+                    v-for="(c, i) in row.candidates"
+                    :key="'l' + c.factor_code"
+                    :class="{ picked: reviewChoice[row.record_id] === c.factor_code }"
+                    @click="reviewChoice[row.record_id] = c.factor_code"
+                  >
+                    {{ i + 1 }}. {{ c.factor_name }}
+                    <span class="cand-sim">相似度 {{ Number(c.similarity || 0).toFixed(2) }}</span>
+                  </li>
+                </ul>
+                <small v-else class="muted cand-none">查無相近候選，請從下拉選單的全部係數中挑選</small>
               </td>
               <td>
                 <button class="primary-btn small" :disabled="savingId === row.record_id" @click="decide(row)">
@@ -654,6 +667,14 @@ onMounted(() => {
 .conf.ok { background: #d1fae5; color: #065f46; }
 .conf.low { background: #fef3c7; color: #92400e; }
 
+.data-table .conf, .data-table .primary-btn.small { white-space: nowrap; }
+.data-table td:nth-child(5) { white-space: nowrap; }
+.cand-list { list-style: none; margin: 0.4rem 0 0; padding: 0; font-size: 0.8rem; text-align: left; }
+.cand-list li { padding: 0.15rem 0.4rem; border-radius: 6px; cursor: pointer; color: #374151; }
+.cand-list li:hover { background: #ecfdf5; }
+.cand-list li.picked { background: #d1fae5; color: #065f46; font-weight: 600; }
+.cand-sim { color: #6b7280; margin-left: 0.3rem; font-weight: 400; }
+.cand-none { display: block; margin-top: 0.4rem; font-size: 0.78rem; }
 .factor-select { max-width: 280px; padding: 0.35rem; border: 1px solid #d1d5db; border-radius: 6px; }
 
 .factor-layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 1.25rem; }
