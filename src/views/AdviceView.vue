@@ -99,14 +99,6 @@
       </template>
     </div>
 
-    <!-- 看完建議後再宣導一次：提醒水面下的隱形碳成本，並引導回首頁看本月進度 -->
-    <div class="advice-promo">
-      <CarbonIcebergCard title="🧊 別忘了水面下的隱形碳成本">
-        <template #footer>
-          <button type="button" class="promo-home-btn" @click="$router.push('/dashboard')">回首頁看本月減碳進度 &gt;</button>
-        </template>
-      </CarbonIcebergCard>
-    </div>
   </div>
 </template>
 
@@ -114,7 +106,6 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { apiFetch } from '../api'
-import CarbonIcebergCard from '../components/CarbonIcebergCard.vue'
 
 // 建議控制物件：彙整高碳排品項()、比對替代商品()、計算預估減碳量() 皆在後端執行（GET /api/advice）。
 // 舊版在沒有資料時會顯示寫死的示範資料（豬肉、紅茶、杯麵），容易被誤認為真實紀錄。

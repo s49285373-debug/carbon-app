@@ -72,56 +72,6 @@
           </div>
         </section>
 
-        <!-- 我可以做什麼：依自己本月的碳足跡與隱形碳成本，列出可以自己做到的減碳行動 -->
-        <section class="section-group">
-          <h3 class="section-title">🙋 我可以做什麼</h3>
-          <div class="self-card">
-            <div class="self-hidden">
-              <span>本月隱形碳成本</span>
-              <strong>{{ monthGoal.hidden.toFixed(2) }} kg</strong>
-              <small>佔本月碳排 {{ monthGoal.thisMonth > 0 ? Math.round((monthGoal.hidden / monthGoal.thisMonth) * 100) : 0 }}%，來自生產、運輸與包裝等看不見的環節</small>
-            </div>
-
-            <ol v-if="selfActions.length" class="self-list">
-              <li v-for="a in selfActions" :key="a.suggestion_id" @click="$router.push('/advice')">
-                <span class="self-text">把「{{ a.high_carbon_item }}」換成「{{ shortName(a.suggested_alternative) }}」</span>
-                <span class="self-row">
-                  <span class="self-gain">
-                    −{{ Number(a.estimated_reduction_kg).toFixed(2) }} kg<template v-if="a.estimated_savings_ntd > 0"> · 省 NT$ {{ a.estimated_savings_ntd }}</template>
-                  </span>
-                  <!-- 首頁直接加入／移出低碳購物清單，與減碳建議頁同步 -->
-                  <button
-                    type="button"
-                    class="self-cart"
-                    :class="{ added: a.in_shopping_list }"
-                    :disabled="cartBusyId === a.suggestion_id"
-                    @click.stop="toggleCart(a)"
-                  >
-                    {{ a.in_shopping_list ? '✓ 已在清單' : '＋ 購物清單' }}
-                  </button>
-                </span>
-              </li>
-            </ol>
-            <p v-else class="self-empty">這週沒有需要替換的高碳排品項，繼續保持 👍</p>
-
-            <p v-if="selfActions.length && monthGoal.target > 0" class="self-summary">
-              全部照做可減 <strong>{{ selfReduction.toFixed(2) }} kg</strong>，本月碳排降到目標的
-              <strong :class="selfAfterPct > 100 ? 'over' : 'ok'">{{ Math.round(selfAfterPct) }}%</strong>
-            </p>
-            <!-- 低碳購物清單摘要：點擊直接開啟購物清單分頁 -->
-            <button v-if="cart.count" type="button" class="self-cart-summary" @click="$router.push('/advice?tab=list')">
-              🛒 購物清單 {{ cart.count }} 項・下次採買可減 <strong>{{ cart.kg.toFixed(2) }} kg</strong><template v-if="cart.ntd > 0">、省 NT$ {{ cart.ntd }}</template> &gt;
-            </button>
-            <button type="button" class="self-more" @click="$router.push('/advice')">查看完整低碳替代建議 &gt;</button>
-          </div>
-        </section>
-
-        <!-- 宣導圖：碳足跡像冰山，看得到的直接碳排只是水面上的一角，水面下是隱形碳成本 -->
-        <section class="section-group">
-          <h3 class="section-title">🧊 為什麼要重視隱形碳成本？</h3>
-          <CarbonIcebergCard :total-kg="monthGoal.thisMonth" :hidden-kg="monthGoal.hidden" />
-        </section>
-
         <section class="section-group">
           <h3 class="section-title">✨ 常用功能</h3>
           <div class="task-list">
@@ -1020,7 +970,6 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import jsQR from 'jsqr'
 import { apiFetch, session, todayIso, toIsoDate } from '../api'
-import CarbonIcebergCard from '../components/CarbonIcebergCard.vue'
 
 const router = useRouter()
 const nickname = ref('使用者')
