@@ -977,6 +977,9 @@
           <span>碳足跡（含隱形碳 {{ Number(selectedInvoiceDetail.hidden_carbon_kg || 0).toFixed(2) }} kg）</span>
           <strong>{{ Number(selectedInvoiceDetail.carbon_kg || 0).toFixed(2) }} kg CO₂e</strong>
         </div>
+        <p v-if="invoiceCarbonSummary.count > 0" class="invoice-carbon-summary">
+          整張發票合併計算：{{ invoiceCarbonSummary.count }} 個品項碳足跡加總，平均信心 {{ invoiceCarbonSummary.avgConfidence.toFixed(2) }}<template v-if="invoiceCarbonSummary.estimated">（其中 {{ invoiceCarbonSummary.estimated }} 項為估算）</template>
+        </p>
 
         <div class="modal-btn-row">
           <button class="delete-modal-btn" @click="deleteInvoice(selectedInvoiceDetail.id)">刪除此筆</button>
@@ -1368,7 +1371,8 @@ const isNonProductCode = (name) => {
 const isSubstantiveProductItem = (item) => {
   const name = String(item?.item_name || '').trim()
   const amount = Number(item?.amount || 0)
-  if (!name || amount <= 0) return false
+  // 金額 0 的套餐內含品（例：套餐的薯條、飲料）仍是實際商品，要計碳；只有負數才是折扣
+  if (!name || amount < 0) return false
   if (/折扣|折讓|折抵|特價|調整|滿額贈|點數折/.test(name)) return false
   return true
 }
@@ -1659,7 +1663,12 @@ const buildInvoicesFromCsv = (rows) => {
     map.get(groupKey).items.push({ item_name: name.slice(0, 120), quantity: qty, unit_price: price, amount })
   }
   const list = [...map.values()].filter((inv) => inv.purchase_date && inv.items.length)
-  list.forEach((inv) => { inv.category_name = guessCsvCategory(inv.store_name || '', inv.items) })
+  list.forEach((inv) => {
+    inv.category_name = guessCsvCategory(inv.store_name || '', inv.items)
+    // 財政部 CSV 的「發票金額」欄每列填的是該品項金額，不是整張總額：改用明細加總（含折扣負數）
+    const itemsSum = Number(inv.items.reduce((acc, it) => acc + Number(it.amount || 0), 0).toFixed(2))
+    if (inv.items.length > 1 || itemsSum > 0) inv.total_amount = Math.max(itemsSum, 0)
+  })
   return { list, voided }
 }
 
@@ -1765,6 +1774,17 @@ const saveInvoiceToCloud = async (record, sourceType = 'qr') => {
   handleWeeklyAlert(result.weekly_alert)
   return fromServerInvoice(result.data)
 }
+
+// 整張發票的合併摘要：已計碳的品項數、平均信心（依各品項碳排加權）
+const invoiceCarbonSummary = computed(() => {
+  const rows = (selectedInvoiceDetail.value?.items || []).filter((it) => it.record_id)
+  const totalKg = rows.reduce((acc, it) => acc + Number(it.carbon_kg || 0), 0)
+  const avgConfidence = !rows.length ? 0
+    : totalKg > 0
+      ? rows.reduce((acc, it) => acc + Number(it.confidence || 0) * Number(it.carbon_kg || 0), 0) / totalKg
+      : rows.reduce((acc, it) => acc + Number(it.confidence || 0), 0) / rows.length
+  return { count: rows.length, avgConfidence, estimated: rows.filter((it) => it.is_estimated).length }
+})
 
 const openInvoiceDetail = (inv) => {
   selectedInvoiceDetail.value = inv
@@ -5118,5 +5138,13 @@ input:checked + .slider:before { transform: translateX(20px); }
 .delete-modal-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.invoice-carbon-summary {
+  margin: 6px 4px 0;
+  font-size: 12px;
+  color: #4b5563;
+  text-align: center;
+  line-height: 1.5;
 }
 </style>
