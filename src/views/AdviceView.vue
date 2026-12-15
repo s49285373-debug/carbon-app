@@ -98,12 +98,23 @@
         </ul>
       </template>
     </div>
+
+    <!-- 看完建議後再宣導一次：提醒水面下的隱形碳成本，並引導回首頁看本月進度 -->
+    <div class="advice-promo">
+      <CarbonIcebergCard title="🧊 別忘了水面下的隱形碳成本">
+        <template #footer>
+          <button type="button" class="promo-home-btn" @click="$router.push('/dashboard')">回首頁看本月減碳進度 &gt;</button>
+        </template>
+      </CarbonIcebergCard>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { apiFetch } from '../api'
+import CarbonIcebergCard from '../components/CarbonIcebergCard.vue'
 
 // 建議控制物件：彙整高碳排品項()、比對替代商品()、計算預估減碳量() 皆在後端執行（GET /api/advice）。
 // 舊版在沒有資料時會顯示寫死的示範資料（豬肉、紅茶、杯麵），容易被誤認為真實紀錄。
@@ -115,7 +126,9 @@ const adviceRows = ref([])
 const totalReductionKg = ref(0)
 const totalSavingsNtd = ref(0)
 const rangeText = ref('最近 7 天')
-const tab = ref('advice')
+const route = useRoute()
+// 從首頁「購物清單」摘要進來時（/advice?tab=list）直接打開購物清單分頁
+const tab = ref(route.query.tab === 'list' ? 'list' : 'advice')
 const shoppingList = ref([])
 const listLoading = ref(false)
 const busyId = ref(null)
@@ -411,4 +424,6 @@ onMounted(async () => {
   color: #6b7280;
   padding: 1.75rem;
 }
+.advice-promo { max-width: 560px; margin: 1.2rem auto 0; }
+.promo-home-btn { align-self: center; border: none; background: #059669; color: #fff; font-weight: 700; border-radius: 999px; padding: 0.55rem 1.2rem; cursor: pointer; }
 </style>

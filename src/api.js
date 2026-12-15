@@ -3,7 +3,7 @@
 // - 後端回傳 401（未登入／逾時）時清除登入狀態並導回登入頁
 
 export const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || 'https://carbon-backend-production-fcf9bbe5.up.railway.app'
+  import.meta.env.VITE_API_BASE_URL || 'https://carbon-backend-production-5d737b34.up.railway.app'
 ).replace(/\/+$/, '')
 
 const KEYS = {

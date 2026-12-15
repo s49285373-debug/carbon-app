@@ -24,16 +24,102 @@
         <section class="banner-card">
           <div class="carbon-summary-board">
             <div class="carbon-board-header">
-              <span class="carbon-board-title">☁️ 累計碳排合計</span>
+              <span class="carbon-board-title">🎯 本月減碳目標</span>
               <button type="button" class="banner-ledger-btn" @click="$router.push('/ledger')">
                 碳足跡明細 &gt;
               </button>
             </div>
             <div class="carbon-total-box">
-              <div class="carbon-total-number">{{ Number(totalCarbonKg || 0).toFixed(2) }}</div>
-              <div class="carbon-total-unit">Kg CO₂e</div>
+              <div class="carbon-total-number">{{ monthGoal.thisMonth.toFixed(2) }}</div>
+              <div class="carbon-total-unit">本月 Kg CO₂e</div>
+            </div>
+
+            <!-- NDC 3.0 個人月目標：以過去月平均為基準，套用國家 2030 年較基準減量 28% 的比例 -->
+            <div v-if="monthGoal.target > 0" class="goal-box">
+              <div class="goal-row">
+                <span>個人月目標 {{ monthGoal.target.toFixed(2) }} kg</span>
+                <strong :class="monthGoal.usedPct > 100 ? 'over' : ''">已用 {{ Math.round(monthGoal.usedPct) }}%</strong>
+              </div>
+              <div class="goal-track">
+                <div
+                  class="goal-fill"
+                  :class="{ warn: monthGoal.usedPct > monthGoal.monthPct, over: monthGoal.usedPct > 100 }"
+                  :style="{ width: Math.min(monthGoal.usedPct, 100) + '%' }"
+                ></div>
+                <div class="goal-today" :style="{ left: monthGoal.monthPct + '%' }" title="本月已過天數"></div>
+              </div>
+              <p class="goal-note">
+                依 NDC 3.0「2030 年較基準減量 28%」換算：過去 {{ monthGoal.baseMonths }} 個月平均 {{ monthGoal.baseline.toFixed(2) }} kg × 72%
+              </p>
+            </div>
+            <p v-else class="goal-note">累積滿一個月的紀錄後，系統會依 NDC 3.0 減量比例為你設定個人月目標</p>
+
+            <div class="goal-stats">
+              <div class="goal-stat">
+                <span>比上月</span>
+                <strong v-if="monthGoal.lastMonth > 0" :class="monthGoal.diffPct <= 0 ? 'down' : 'up'">
+                  {{ monthGoal.diffPct <= 0 ? '▼' : '▲' }} {{ Math.abs(monthGoal.diffPct).toFixed(0) }}%
+                </strong>
+                <strong v-else>—</strong>
+                <small>上月 {{ monthGoal.lastMonth.toFixed(2) }} kg</small>
+              </div>
+              <div class="goal-stat">
+                <span>累計碳排</span>
+                <strong>{{ Number(totalCarbonKg || 0).toFixed(2) }}</strong>
+                <small>kg CO₂e</small>
+              </div>
             </div>
           </div>
+        </section>
+
+        <!-- 我可以做什麼：依自己本月的碳足跡與隱形碳成本，列出可以自己做到的減碳行動 -->
+        <section class="section-group">
+          <h3 class="section-title">🙋 我可以做什麼</h3>
+          <div class="self-card">
+            <div class="self-hidden">
+              <span>本月隱形碳成本</span>
+              <strong>{{ monthGoal.hidden.toFixed(2) }} kg</strong>
+              <small>佔本月碳排 {{ monthGoal.thisMonth > 0 ? Math.round((monthGoal.hidden / monthGoal.thisMonth) * 100) : 0 }}%，來自生產、運輸與包裝等看不見的環節</small>
+            </div>
+
+            <ol v-if="selfActions.length" class="self-list">
+              <li v-for="a in selfActions" :key="a.suggestion_id" @click="$router.push('/advice')">
+                <span class="self-text">把「{{ a.high_carbon_item }}」換成「{{ shortName(a.suggested_alternative) }}」</span>
+                <span class="self-row">
+                  <span class="self-gain">
+                    −{{ Number(a.estimated_reduction_kg).toFixed(2) }} kg<template v-if="a.estimated_savings_ntd > 0"> · 省 NT$ {{ a.estimated_savings_ntd }}</template>
+                  </span>
+                  <!-- 首頁直接加入／移出低碳購物清單，與減碳建議頁同步 -->
+                  <button
+                    type="button"
+                    class="self-cart"
+                    :class="{ added: a.in_shopping_list }"
+                    :disabled="cartBusyId === a.suggestion_id"
+                    @click.stop="toggleCart(a)"
+                  >
+                    {{ a.in_shopping_list ? '✓ 已在清單' : '＋ 購物清單' }}
+                  </button>
+                </span>
+              </li>
+            </ol>
+            <p v-else class="self-empty">這週沒有需要替換的高碳排品項，繼續保持 👍</p>
+
+            <p v-if="selfActions.length && monthGoal.target > 0" class="self-summary">
+              全部照做可減 <strong>{{ selfReduction.toFixed(2) }} kg</strong>，本月碳排降到目標的
+              <strong :class="selfAfterPct > 100 ? 'over' : 'ok'">{{ Math.round(selfAfterPct) }}%</strong>
+            </p>
+            <!-- 低碳購物清單摘要：點擊直接開啟購物清單分頁 -->
+            <button v-if="cart.count" type="button" class="self-cart-summary" @click="$router.push('/advice?tab=list')">
+              🛒 購物清單 {{ cart.count }} 項・下次採買可減 <strong>{{ cart.kg.toFixed(2) }} kg</strong><template v-if="cart.ntd > 0">、省 NT$ {{ cart.ntd }}</template> &gt;
+            </button>
+            <button type="button" class="self-more" @click="$router.push('/advice')">查看完整低碳替代建議 &gt;</button>
+          </div>
+        </section>
+
+        <!-- 宣導圖：碳足跡像冰山，看得到的直接碳排只是水面上的一角，水面下是隱形碳成本 -->
+        <section class="section-group">
+          <h3 class="section-title">🧊 為什麼要重視隱形碳成本？</h3>
+          <CarbonIcebergCard :total-kg="monthGoal.thisMonth" :hidden-kg="monthGoal.hidden" />
         </section>
 
         <section class="section-group">
@@ -930,7 +1016,8 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import jsQR from 'jsqr'
-import { apiFetch, session, todayIso } from '../api'
+import { apiFetch, session, todayIso, toIsoDate } from '../api'
+import CarbonIcebergCard from '../components/CarbonIcebergCard.vue'
 
 const router = useRouter()
 const nickname = ref('使用者')
@@ -2448,6 +2535,92 @@ const playBeep = () => {
 const getMealCarbonDisplay = (meal) => Number(meal?.carbon_kg || 0).toFixed(2)
 
 // 首頁累計碳排：直接讀取後端碳帳本彙總（舊版每次重新對齊所有品項，會呼叫大量 API）
+// 首頁「我可以做什麼」：取本週低碳替代建議中減碳量最大的三項
+const selfActions = ref([])
+const selfReduction = computed(() => selfActions.value.reduce((sum, a) => sum + Number(a.estimated_reduction_kg || 0), 0))
+const selfAfterPct = computed(() =>
+  monthGoal.value.target > 0 ? (Math.max(monthGoal.value.thisMonth - selfReduction.value, 0) / monthGoal.value.target) * 100 : 0
+)
+const shortName = (name) => String(name || '').replace(/[（(].*?[)）]/g, '').trim()
+const cart = ref({ count: 0, kg: 0, ntd: 0 })
+const cartBusyId = ref(null)
+const refreshCart = async () => {
+  try {
+    const res = await apiFetch('/api/shopping-list')
+    const rows = res?.data || []
+    cart.value = {
+      count: rows.length,
+      kg: rows.reduce((s, r) => s + Number(r.estimated_reduction_kg || 0), 0),
+      ntd: rows.reduce((s, r) => s + Number(r.estimated_savings_ntd || 0), 0)
+    }
+  } catch (err) {
+    console.warn('讀取購物清單失敗：', err)
+  }
+}
+const toggleCart = async (a) => {
+  cartBusyId.value = a.suggestion_id
+  try {
+    const res = await apiFetch(`/api/advice/${a.suggestion_id}/shopping-list`, { method: 'POST', body: { add: !a.in_shopping_list } })
+    a.in_shopping_list = res?.data?.in_shopping_list ?? !a.in_shopping_list
+    await refreshCart()
+  } catch (err) {
+    alert(`操作失敗：${err.message}`)
+  } finally {
+    cartBusyId.value = null
+  }
+}
+const refreshSelfActions = async () => {
+  try {
+    const result = await apiFetch('/api/advice')
+    const list = result?.data?.suggestions || []
+    selfActions.value = [...list].sort((x, y) => y.estimated_reduction_kg - x.estimated_reduction_kg).slice(0, 3)
+  } catch (err) {
+    console.warn('讀取減碳建議失敗：', err)
+  }
+  await refreshCart()
+}
+
+// 國家自定貢獻 NDC 3.0：2030 年溫室氣體淨排放量較 2005 年減量 28%±2%（2035 年 38%±2%）
+const NDC_2030_REDUCTION = 0.28
+const monthGoal = ref({ thisMonth: 0, hidden: 0, lastMonth: 0, diffPct: 0, baseline: 0, baseMonths: 0, target: 0, usedPct: 0, monthPct: 0 })
+
+const refreshMonthGoal = async () => {
+  const now = new Date()
+  const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  const start = new Date(now.getFullYear(), now.getMonth() - 3, 1)
+  try {
+    const result = await apiFetch(`/api/ledger/details?start_date=${toIsoDate(start)}&end_date=${toIsoDate(now)}`)
+    const sums = {}
+    const hiddenSums = {}
+    for (const r of result?.data || []) {
+      const key = String(r.date || r.record_date || '').replaceAll('/', '-').slice(0, 7)
+      sums[key] = (sums[key] || 0) + Number(r.total_carbon || 0)
+      hiddenSums[key] = (hiddenSums[key] || 0) + Number(r.hidden_carbon || 0)
+    }
+    const thisKey = ym(now)
+    const lastKey = ym(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+    const past = [1, 2, 3].map((i) => sums[ym(new Date(now.getFullYear(), now.getMonth() - i, 1))] || 0).filter((v) => v > 0)
+    const baseline = past.length ? past.reduce((a, b) => a + b, 0) / past.length : 0
+    const target = baseline * (1 - NDC_2030_REDUCTION)
+    const thisMonth = sums[thisKey] || 0
+    const lastMonth = sums[lastKey] || 0
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+    monthGoal.value = {
+      thisMonth,
+      hidden: hiddenSums[thisKey] || 0,
+      lastMonth,
+      diffPct: lastMonth > 0 ? ((thisMonth - lastMonth) / lastMonth) * 100 : 0,
+      baseline,
+      baseMonths: past.length,
+      target,
+      usedPct: target > 0 ? (thisMonth / target) * 100 : 0,
+      monthPct: (now.getDate() / daysInMonth) * 100
+    }
+  } catch (err) {
+    console.warn('讀取本月減碳目標失敗：', err)
+  }
+}
+
 const refreshTotalCarbonKg = async () => {
   try {
     const result = await apiFetch('/api/ledger')
@@ -2455,6 +2628,7 @@ const refreshTotalCarbonKg = async () => {
   } catch (err) {
     console.warn('讀取累計碳排失敗：', err)
   }
+  await Promise.all([refreshMonthGoal(), refreshSelfActions()])
 }
 
 watch(currentTab, async (newTab, oldTab) => {
@@ -3110,6 +3284,47 @@ const handleLogout = async () => {
   color: #ecfdf5;
   margin-top: 0.2rem;
 }
+
+/* 首頁「我可以做什麼」 */
+.self-card { background: #fff; border-radius: 18px; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: 0.75rem; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); color: #1f2937; }
+.self-hidden { display: flex; flex-direction: column; align-items: center; gap: 0.15rem; padding: 0.7rem; border-radius: 14px; background: #fff7ed; }
+.self-hidden span { font-size: 0.82rem; color: #9a3412; font-weight: 700; }
+.self-hidden strong { font-size: 1.5rem; color: #c2410c; font-variant-numeric: tabular-nums; }
+.self-hidden small { font-size: 0.72rem; color: #9a3412; text-align: center; line-height: 1.5; }
+.self-list { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 0.5rem; text-align: left; }
+.self-list li { cursor: pointer; font-size: 0.88rem; line-height: 1.5; }
+.self-list li::marker { color: #059669; font-weight: 800; }
+.self-text { display: block; color: #1f2937; }
+.self-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 0.1rem; }
+.self-cart { border: 1px solid #059669; background: #fff; color: #059669; border-radius: 999px; padding: 0.15rem 0.6rem; font-size: 0.74rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.self-cart.added { background: #059669; color: #fff; }
+.self-cart:disabled { opacity: 0.6; }
+.self-cart-summary { border: 1px dashed #059669; background: #f0fdf4; color: #065f46; border-radius: 12px; padding: 0.55rem 0.7rem; font-size: 0.82rem; cursor: pointer; text-align: center; }
+.self-cart-summary strong { color: #047857; }
+.self-gain { display: inline-block; margin-top: 0.1rem; padding: 0.05rem 0.5rem; border-radius: 999px; background: #d1fae5; color: #065f46; font-size: 0.78rem; font-weight: 700; }
+.self-empty { margin: 0; text-align: center; color: #6b7280; font-size: 0.86rem; }
+.self-summary { margin: 0; text-align: center; font-size: 0.84rem; color: #374151; }
+.self-summary strong { color: #059669; }
+.self-summary strong.over { color: #dc2626; }
+.self-more { align-self: center; border: none; background: #059669; color: #fff; font-weight: 700; border-radius: 999px; padding: 0.5rem 1.1rem; cursor: pointer; font-size: 0.85rem; }
+
+/* NDC 3.0 個人月目標 */
+.goal-box { display: flex; flex-direction: column; gap: 0.4rem; }
+.goal-row { display: flex; justify-content: space-between; align-items: baseline; color: #d1fae5; font-size: 0.88rem; font-weight: 700; }
+.goal-row strong { color: #fde047; font-size: 1rem; }
+.goal-row strong.over { color: #fca5a5; }
+.goal-track { position: relative; height: 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); overflow: visible; }
+.goal-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #34d399, #10b981); transition: width 0.4s; }
+.goal-fill.warn { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+.goal-fill.over { background: linear-gradient(90deg, #f87171, #ef4444); }
+.goal-today { position: absolute; top: -3px; width: 2px; height: 18px; background: #ecfdf5; border-radius: 1px; }
+.goal-note { margin: 0; color: #a7f3d0; font-size: 0.74rem; line-height: 1.5; text-align: center; }
+.goal-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.goal-stat { display: flex; flex-direction: column; align-items: center; gap: 0.1rem; padding: 0.55rem 0.4rem; border-radius: 12px; background: rgba(255, 255, 255, 0.08); color: #d1fae5; font-size: 0.78rem; }
+.goal-stat strong { font-size: 1.15rem; color: #ecfdf5; font-variant-numeric: tabular-nums; }
+.goal-stat strong.down { color: #6ee7b7; }
+.goal-stat strong.up { color: #fca5a5; }
+.goal-stat small { color: #a7f3d0; font-size: 0.7rem; }
 
 .section-group {
   display: flex;
