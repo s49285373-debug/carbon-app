@@ -55,6 +55,9 @@
           <button class="ghost-btn" :disabled="batchBusy || selectedIds.length === 0" @click="batchConfirm(false)">
             確認勾選（{{ selectedIds.length }}）
           </button>
+          <button class="ghost-btn" :disabled="batchBusy || selectedIds.length === 0" @click="removeRows(selectedIds)">
+            刪除勾選（{{ selectedIds.length }}）
+          </button>
           <button class="primary-btn" :disabled="batchBusy || reviewRows.length === 0" @click="batchConfirm(true)">
             {{ batchBusy ? '處理中...' : '全部確認' }}
           </button>
@@ -128,6 +131,9 @@
               <td>
                 <button class="primary-btn small" :disabled="savingId === row.record_id" @click="decide(row)">
                   {{ savingId === row.record_id ? '處理中' : '確認修正' }}
+                </button>
+                <button class="delete-btn" :disabled="savingId !== null || batchBusy" @click="removeRows([row.record_id])">
+                  刪除
                 </button>
               </td>
             </tr>
@@ -406,6 +412,27 @@ const decide = async (row) => {
   }
 }
 
+// 刪除錯誤品項（單筆或勾選多筆），會一併從使用者的碳帳本扣除
+const removeRows = async (ids) => {
+  const targets = [...ids]
+  if (!targets.length || !confirm(`確定要刪除 ${targets.length} 筆品項嗎？會一併從使用者的碳帳本移除，無法復原。`)) return
+  batchBusy.value = true
+  let done = 0
+  try {
+    for (const id of targets) {
+      await apiFetch(`/api/admin/review/${id}`, { method: 'DELETE' })
+      done += 1
+    }
+    showMsg(`已刪除 ${done} 筆品項`)
+  } catch (err) {
+    showMsg(`已刪除 ${done} 筆，其餘失敗：${err.message}`, true)
+  } finally {
+    // 只看「待確認」且未篩日期時，loadReview 會重新計算待確認數
+    await loadReview()
+    batchBusy.value = false
+  }
+}
+
 // ---- 係數維護 ----
 const factorList = ref([])
 const categories = ref({})
@@ -650,6 +677,8 @@ onMounted(() => {
 
 .ghost-btn { background: transparent; border: 1px solid #6ee7b7; color: inherit; border-radius: 8px; padding: 0.45rem 0.9rem; cursor: pointer; }
 .panel .ghost-btn { color: #065f46; }
+.delete-btn { display: block; margin: 6px auto 0; padding: 4px 14px; border: 1px solid #fca5a5; border-radius: 8px; background: #fff; color: #b91c1c; cursor: pointer; white-space: nowrap; }
+.delete-btn:disabled { opacity: .5; cursor: default; }
 .ghost-btn.danger { border-color: #fca5a5; color: #fecaca; }
 
 .table-wrap { overflow-x: auto; max-height: 520px; overflow-y: auto; }
