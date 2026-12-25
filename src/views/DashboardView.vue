@@ -1344,6 +1344,8 @@ const buildSummaryTitle = (items = [], merchantName = '') => {
 const decodeTextSafely = (str) => {
   const cleaned = String(str || '').trim()
   if (!cleaned) return ''
+  // 純數字是代碼／數量／金額，不是 Base64
+  if (/^\d+$/.test(cleaned)) return cleaned
   if (cleaned.length >= 4 && cleaned.length % 4 === 0 && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
     try {
       const binary = atob(cleaned)
@@ -1354,7 +1356,8 @@ const decodeTextSafely = (str) => {
       for (const enc of ['utf-8', 'big5']) {
         try {
           const decoded = new TextDecoder(enc, { fatal: true }).decode(bytes).trim()
-          if (decoded && !/[\x00-\x08\x0E-\x1F\uFFFD]/.test(decoded)) {
+          // 解出中文才視為 Base64 品名，避免英數品名被解成亂碼
+          if (decoded && /[\u4e00-\u9fff]/.test(decoded) && !/[\x00-\x08\x0E-\x1F\uFFFD]/.test(decoded)) {
             return decoded
           }
         } catch {
