@@ -828,6 +828,14 @@
         </div>
         <p class="scan-confirm-store">{{ scanConfirm.store_name || '未提供店家' }} · {{ scanConfirm.category_name || '一般消費' }}</p>
 
+        <label class="scan-confirm-amount">發票金額（TWD）
+          <input type="number" min="0" step="1" v-model.number="scanConfirm.total_amount" class="official-control" :disabled="(scanConfirm.items || []).length > 0" />
+          <small v-if="(scanConfirm.items || []).length">有品項時，金額由明細自動加總</small>
+        </label>
+        <p v-if="!(scanConfirm.items || []).length" class="scan-confirm-hint">
+          這張發票的 QR Code 沒有品項明細（店家未提供）。可以按「＋ 新增品項」手動輸入；不輸入的話，會依發票金額以類別平均估算碳排。
+        </p>
+
         <div class="scan-confirm-items">
           <div v-for="(item, idx) in scanConfirm.items" :key="idx" class="scan-confirm-item">
             <input v-model="item.item_name" maxlength="60" class="official-control scan-item-name" placeholder="品名" />
@@ -839,8 +847,10 @@
             <small v-if="item.standard_name" class="item-carbon-note" :class="{ 'is-est': item.is_estimated }">
               ≈ {{ Number(item.carbon_kg || 0).toFixed(2) }} kg CO₂e · {{ item.standard_name }} · 信心 {{ Number(item.confidence || 0).toFixed(2) }}<template v-if="item.is_estimated">（估算值，已可計入碳帳本）</template>
             </small>
+            <small v-else-if="item._new" class="item-carbon-note">輸入後按「修正」重新計算碳排</small>
             <small v-else class="item-carbon-note">不列入碳排（折扣或非商品）</small>
           </div>
+          <button type="button" class="secondary-action-btn scan-add-item" :disabled="scanConfirmBusy" @click="addScanItem">＋ 新增品項</button>
         </div>
 
         <div class="detail-total-bar carbon-total-bar">
@@ -1344,8 +1354,6 @@ const buildSummaryTitle = (items = [], merchantName = '') => {
 const decodeTextSafely = (str) => {
   const cleaned = String(str || '').trim()
   if (!cleaned) return ''
-  // 純數字是代碼／數量／金額，不是 Base64
-  if (/^\d+$/.test(cleaned)) return cleaned
   if (cleaned.length >= 4 && cleaned.length % 4 === 0 && /^[A-Za-z0-9+/=]+$/.test(cleaned)) {
     try {
       const binary = atob(cleaned)
@@ -1356,8 +1364,7 @@ const decodeTextSafely = (str) => {
       for (const enc of ['utf-8', 'big5']) {
         try {
           const decoded = new TextDecoder(enc, { fatal: true }).decode(bytes).trim()
-          // 解出中文才視為 Base64 品名，避免英數品名被解成亂碼
-          if (decoded && /[\u4e00-\u9fff]/.test(decoded) && !/[\x00-\x08\x0E-\x1F\uFFFD]/.test(decoded)) {
+          if (decoded && !/[\x00-\x08\x0E-\x1F\uFFFD]/.test(decoded)) {
             return decoded
           }
         } catch {
@@ -2917,15 +2924,22 @@ const openScanConfirm = async (record, sourceType) => {
   applyPreview(res.data)
 }
 
+const addScanItem = () => {
+  if (!scanConfirm.value) return
+  if (!Array.isArray(scanConfirm.value.items)) scanConfirm.value.items = []
+  scanConfirm.value.items.push({ item_name: '', quantity: 1, unit_price: 0, _new: true })
+}
+
 const editedScanRecord = () => {
   const c = scanConfirm.value
+  const items = (c.items || []).filter((it) => String(it.item_name || '').trim())
   return {
     ...scanConfirmMeta.record,
     invoice_number: String(c.invoice_number || '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
     purchase_date: c.purchase_date,
-    total_amount: 0, // 由明細重新加總
-    items: (c.items || [])
-      .filter((it) => String(it.item_name || '').trim())
+    // 有明細時由明細重新加總；QR Code 沒有明細時保留發票金額（可手動修改）
+    total_amount: items.length ? 0 : Math.max(Number(c.total_amount || 0), 0),
+    items: items
       .map((it) => ({
         item_name: it.item_name,
         quantity: Number(it.quantity || 1),
@@ -2939,6 +2953,7 @@ const validateScanEdit = (rec) => {
   if (!/^[A-Z]{2}\d{8}$/.test(rec.invoice_number)) return '發票號碼需為 2 碼英文＋8 碼數字'
   if (!rec.purchase_date || rec.purchase_date > todayIso()) return '開立日期不得空白或晚於今日'
   if (rec.items.some((it) => !(it.quantity > 0))) return '數量需大於 0'
+  if (!rec.items.length && !(rec.total_amount > 0)) return '請輸入發票金額，或按「＋ 新增品項」輸入至少一筆品項'
   return ''
 }
 
@@ -5099,4 +5114,25 @@ input:checked + .slider:before { transform: translateX(20px); }
   text-align: center;
   line-height: 1.5;
 }
+
+.scan-confirm-amount {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #4b5563;
+}
+.scan-confirm-amount small { font-weight: 400; color: #6b7280; }
+.scan-confirm-hint {
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.scan-add-item { width: 100%; margin-top: 6px; }
 </style>
